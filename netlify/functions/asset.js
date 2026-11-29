@@ -30,12 +30,12 @@ export async function handler(event, deps = {}) {
       };
     }
 
-    const assetId = event.queryStringParameters?.id;
-    if (!assetId) {
+    const assetId = (event.queryStringParameters?.id || '').trim();
+    if (!assetId || !/^[a-z0-9._-]{1,128}$/i.test(assetId)) {
       return {
         statusCode: 400,
         headers: BASE_HEADERS,
-        body: JSON.stringify({ error: 'Missing asset id' }),
+        body: JSON.stringify({ error: 'Invalid or missing asset id' }),
       };
     }
 

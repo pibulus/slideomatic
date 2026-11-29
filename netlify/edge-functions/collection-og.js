@@ -8,9 +8,12 @@ export default async (request, context) => {
   const response = await context.next();
 
   if (!slug) return response;
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('text/html')) return response;
 
   const dataUrl = new URL('/deck-collections.json', request.url);
-  const list = await fetch(dataUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const raw = await fetch(dataUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.collections) ? raw.collections : null);
   const collection = Array.isArray(list) ? list.find((c) => c.id === slug) : null;
 
   if (!collection) return response;
@@ -18,7 +21,7 @@ export default async (request, context) => {
   let html = await response.text();
   const title = `${collection.title} — Slide-o-Matic`;
   const description = collection.description || collection.tagline || '';
-  const pageUrl = `https://slideomatic.app/collections?collection=${encodeURIComponent(slug)}`;
+  const pageUrl = `${url.origin}/collections?collection=${encodeURIComponent(slug)}`;
 
   const safeTitle = escapeHtml(title);
   const safeDesc = escapeHtml(description);

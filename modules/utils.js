@@ -113,13 +113,23 @@ export function deriveDeckName(slideList) {
     return 'Untitled deck';
   }
   const first = slideList[0] ?? {};
+  const unit = Array.isArray(first.frames) && first.frames.length > 0 ? first.frames[0] : first;
+  const bodySource = unit?.body ?? first.body;
+  const firstBodyLine = Array.isArray(bodySource)
+    ? bodySource.find((entry) => typeof entry === 'string')
+    : (typeof bodySource === 'string' ? bodySource : '');
   const candidate =
     first.title ||
     first.headline ||
+    unit?.title ||
+    unit?.headline ||
+    unit?.eyebrow ||
     first.eyebrow ||
+    unit?.quote ||
     first.quote ||
-    (Array.isArray(first.body) ? first.body[0] : first.body) ||
-    first.badge;
+    firstBodyLine ||
+    first.badge ||
+    unit?.badge;
   return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : 'Untitled deck';
 }
 

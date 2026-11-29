@@ -210,7 +210,8 @@ export async function transcribeSpeechToText(audioBlob, options = {}) {
       ],
       generationConfig: {
         temperature: 0.1,
-        maxOutputTokens: 512,
+        maxOutputTokens: 1024,
+        thinkingConfig: { thinkingBudget: 0 },
       },
     },
     { signal: AbortSignal.timeout(options.timeout || 30_000) }
@@ -231,50 +232,13 @@ export async function transcribeSpeechToText(audioBlob, options = {}) {
   return cleanupTranscript(text);
 }
 
-function ensureButtonInitialized(button, handler) {
-  if (!button) return;
-  if (!button.dataset.voiceInitialized) {
-    button.addEventListener('click', handler);
-    button.dataset.voiceInitialized = 'true';
-  }
-}
-
 export function initVoiceButtons(partialContext = {}) {
   setVoiceContext(partialContext);
 
-  // Check for MediaRecorder support
   const hasMediaRecorder = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
-
   if (!hasMediaRecorder) {
-    console.warn('⚠️ Voice features disabled: MediaRecorder API not supported');
-    disableVoiceButtons();
-    return;
+    debug('Voice features disabled: MediaRecorder API not supported');
   }
-
-  // The current HUD has no dedicated voice buttons — the V key is the entry
-  // point and updateVoiceUI falls back to toasts. If a voice button returns
-  // to the shell markup, this wires it up again.
-  const addBtn = document.getElementById('add-btn');
-  if (addBtn) {
-    voiceButtons.add = addBtn;
-    ensureButtonInitialized(addBtn, () => toggleVoiceRecording('add'));
-    updateVoiceUI('add', 'idle');
-  }
-}
-
-function disableVoiceButtons() {
-  const buttons = ['add-btn', 'edit-btn', 'theme-voice-btn'];
-
-  buttons.forEach(btnId => {
-    const btn = document.getElementById(btnId);
-    if (btn instanceof HTMLButtonElement) {
-      btn.disabled = true;
-      btn.style.opacity = '0.5';
-      btn.style.cursor = 'not-allowed';
-      btn.title = 'Voice features require MediaRecorder API (not supported in this browser)';
-      btn.setAttribute('aria-label', 'Voice recording unavailable');
-    }
-  });
 }
 
 export function hasGeminiKey() {
@@ -494,6 +458,7 @@ export async function processVoiceToSlide(audioBlob) {
         generationConfig: {
           temperature: 0.7,
           maxOutputTokens: 2048,
+          thinkingConfig: { thinkingBudget: 0 },
         },
       },
       { signal: AbortSignal.timeout(45_000) }
@@ -522,10 +487,10 @@ export async function processVoiceToSlide(audioBlob) {
 
     const newIndex = insertSlideAfterCurrent(slideData);
 
-    await ensureMinimumDelay(uiStart, 1300);
-    context.showHudStatus('✓ Slide ready — Save Deck to export', 'success');
+    await ensureMinimumDelay(uiStart, 1000);
+    context.showHudStatus('Slide added', 'success');
     context.setActiveSlide(newIndex);
-    setTimeout(context.hideHudStatus, 2000);
+    setTimeout(context.hideHudStatus, 1800);
     debug('Slide created and inserted');
   } catch (error) {
     console.error('Error processing voice:', error);
@@ -570,7 +535,7 @@ export async function generateSlideFromPrompt(promptText, { insert = false } = {
   }
 }
 
-export async function generateDeckFromPrompt(promptText, { insert = false, slideCount = 5 } = {}) {
+export async function generateDeckFromPrompt(promptText, { insert = false, slideCount = 5, replaceBlank = false } = {}) {
   const context = getVoiceContext();
   const request = (promptText || '').trim();
   if (!request) {
@@ -578,39 +543,46 @@ export async function generateDeckFromPrompt(promptText, { insert = false, slide
   }
 
   const apiKey = ensureApiKeyOrThrow(context);
-  context.showHudStatus('Drafting a deck...', 'info');
+  context.showHudStatus('Drafting starter deck…', 'processing');
 
   try {
     const prompt = buildDeckDesignPrompt(request, slideCount);
     const payload = await requestGeminiJson(apiKey, prompt, {
       temperature: 0.75,
       maxOutputTokens: 8192,
+      thinkingConfig: { thinkingBudget: 0 },
     }, { timeout: 60_000 });
 
-    const slidesArray = extractSlidesArray(payload);
+    const slidesArray = extractSlidesArray(payload).map((slide) => normalizeGeneratedSlide(slide));
     if (!slidesArray.length) {
       throw new Error('No slides returned');
     }
 
     context.validateSlides(slidesArray);
 
-    // The current index is read here, AFTER the long generation await — the
-    // caller can't know it in advance (the user may have navigated while the
-    // model worked), so the actual insert position is returned alongside.
     let firstInserted = null;
     if (insert) {
-      let insertIndex = context.getCurrentIndex();
-      slidesArray.forEach((slide, idx) => {
-        insertIndex += 1;
-        const shouldActivate = idx === slidesArray.length - 1;
-        context.insertSlideAt(insertIndex, slide, { activate: shouldActivate });
-      });
-      firstInserted = insertIndex - slidesArray.length + 1;
-      context.setActiveSlide(firstInserted);
-      context.setOverviewCursor(firstInserted);
+      if (replaceBlank && typeof context.replaceAllSlides === 'function') {
+        context.replaceAllSlides(slidesArray);
+        firstInserted = 0;
+      } else {
+        let insertIndex = context.getCurrentIndex();
+        slidesArray.forEach((slide, idx) => {
+          insertIndex += 1;
+          const isLast = idx === slidesArray.length - 1;
+          context.insertSlideAt(insertIndex, slide, {
+            activate: false,
+            persist: isLast,
+            recordUndo: idx === 0,
+          });
+        });
+        firstInserted = insertIndex - slidesArray.length + 1;
+        context.setActiveSlide(firstInserted);
+        context.setOverviewCursor(firstInserted);
+      }
     }
 
-    context.showHudStatus(`✓ Added ${slidesArray.length} slides`, 'success');
+    context.showHudStatus(`Added ${slidesArray.length} slides`, 'success');
     setTimeout(context.hideHudStatus, 2200);
     return { slides: slidesArray, firstIndex: firstInserted };
   } catch (error) {
@@ -649,23 +621,28 @@ function ensureMinimumDelay(startTimestamp, minimumMs = 1200) {
  * model quirk never produces a broken slide.
  */
 function normalizeGeneratedSlide(slide) {
+  if (!slide || typeof slide !== 'object') return slide;
   const fixImage = (obj) => {
-    if (!obj) return;
+    if (!obj || typeof obj !== 'object') return;
     if (typeof obj.image === 'string') {
       obj.image = { src: '', alt: obj.image };
     }
-    // Models invent plausible-looking stock URLs that are wrong or dead
-    // (ask for tacos, get pizza). Drop the URL, keep the findable alt, and
-    // let the placeholder's search/AI actually fill the slot.
     if (obj.image && typeof obj.image === 'object' && obj.image.src) {
       obj.image.src = '';
     }
   };
-  fixImage(slide);
-  if (Array.isArray(slide.items)) slide.items.forEach(fixImage);
-  if (Array.isArray(slide.pillars)) slide.pillars.forEach(fixImage);
-  fixImage(slide.left);
-  fixImage(slide.right);
+  const normalizeUnit = (unit) => {
+    if (!unit || typeof unit !== 'object') return;
+    fixImage(unit);
+    if (Array.isArray(unit.items)) unit.items.forEach(fixImage);
+    if (Array.isArray(unit.pillars)) unit.pillars.forEach(fixImage);
+    fixImage(unit.left);
+    fixImage(unit.right);
+  };
+  normalizeUnit(slide);
+  if (Array.isArray(slide.frames)) {
+    slide.frames.forEach(normalizeUnit);
+  }
   return slide;
 }
 
@@ -844,8 +821,6 @@ function cleanupTranscript(text) {
 }
 
 async function requestGeminiJson(apiKey, prompt, generationConfig = {}, { timeout = 30_000 } = {}) {
-  // apiKey arg kept for signature compatibility; callGemini sources the key
-  // (user's own if set, else the server-side app key via the proxy).
   const response = await callGemini(
     GEMINI_GENERATION_MODEL,
     {
@@ -853,6 +828,7 @@ async function requestGeminiJson(apiKey, prompt, generationConfig = {}, { timeou
       generationConfig: {
         temperature: 0.6,
         maxOutputTokens: 2048,
+        thinkingConfig: { thinkingBudget: 0 },
         ...generationConfig,
       },
     },
@@ -876,11 +852,20 @@ async function requestGeminiJson(apiKey, prompt, generationConfig = {}, { timeou
 
 function parseJsonPayload(text) {
   const blockMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const raw = blockMatch ? blockMatch[1] : text;
+  const candidate = (blockMatch ? blockMatch[1] : text).trim();
   try {
-    return JSON.parse(raw);
+    return JSON.parse(candidate);
   } catch {
-    console.error('Failed to parse Gemini JSON:', raw);
+    // Fallback: extract first top-level JSON array or object when prose slipped around it
+    const extracted = candidate.match(/(\[[\s\S]*\]|\{[\s\S]*\})/);
+    if (extracted) {
+      try {
+        return JSON.parse(extracted[1]);
+      } catch {
+        // fall through
+      }
+    }
+    console.error('Failed to parse Gemini JSON:', candidate);
     throw new Error('Gemini returned invalid JSON');
   }
 }

@@ -1,13 +1,15 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// PDF Export Helper
+// PDF Export Helper (Lazy-Image Hydration, Isolated 1920x1080 Stage, Multi-Frame)
 // ═══════════════════════════════════════════════════════════════════════════
-// Converts every slide in the current deck into a single landscape PDF by
-// painting offscreen clones with html2canvas and piping them through jsPDF.
-// Both libraries are loaded lazily via ESM CDN so the main bundle stays lean.
-// ═══════════════════════════════════════════════════════════════════════════
+
+import { loadLazyImage } from './lazy-images.js';
+import { slides as slidesState } from './state.js';
+import { deriveDeckName } from './utils.js';
 
 const HTML2CANVAS_SRC = new URL('./vendor/html2canvas.esm.js', import.meta.url).href;
 const JSPDF_SRC = new URL('./vendor/jspdf.umd.min.js', import.meta.url).href;
+const EXPORT_WIDTH = 1920;
+const EXPORT_HEIGHT = 1080;
 
 let html2canvasPromise = null;
 let jsPdfPromise = null;
@@ -29,9 +31,7 @@ function loadJsPdf() {
 
 function loadScript(src, getGlobal) {
   const existingGlobal = getGlobal();
-  if (existingGlobal) {
-    return Promise.resolve(existingGlobal);
-  }
+  if (existingGlobal) return Promise.resolve(existingGlobal);
 
   return new Promise((resolve, reject) => {
     const existingScript = document.querySelector(`script[src="${src}"]`);
@@ -70,29 +70,58 @@ function sanitizeFileName(name = 'slideomatic') {
 }
 
 function getDeckName() {
-  const nameEl = document.getElementById('deck-name-text') || document.getElementById('deck-name');
-  if (!nameEl) return 'slideomatic';
-  const text = 'value' in nameEl ? nameEl.value : nameEl.textContent;
-  return (text || 'slideomatic').trim() || 'slideomatic';
+  const titleInput = /** @type {HTMLInputElement|null} */ (document.getElementById('deck-title-input'));
+  if (titleInput?.value?.trim()) return titleInput.value.trim();
+  return deriveDeckName(slidesState) || 'slideomatic';
 }
 
-function prepareClone(node, width, height) {
-  node.style.position = 'static';
+async function hydrateImages(root) {
+  const imgs = Array.from(root.querySelectorAll('img'));
+  imgs.forEach((img) => {
+    if (img.dataset?.src) {
+      loadLazyImage(img);
+    }
+    img.loading = 'eager';
+  });
+
+  await Promise.all(
+    imgs.map((img) => {
+      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(resolve, 4000);
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+    })
+  );
+}
+
+function prepareClone(node) {
+  node.style.position = 'relative';
   node.style.visibility = 'visible';
   node.style.opacity = '1';
   node.style.transform = 'none';
   node.style.left = 'auto';
   node.style.top = 'auto';
-  node.style.width = `${width}px`;
-  node.style.minHeight = `${height}px`;
+  node.style.right = 'auto';
+  node.style.bottom = 'auto';
+  node.style.width = `${EXPORT_WIDTH}px`;
+  node.style.minHeight = `${EXPORT_HEIGHT}px`;
   node.style.height = 'auto';
   node.style.maxHeight = 'none';
   node.style.overflow = 'visible';
   node.style.webkitMaskImage = 'none';
   node.style.maskImage = 'none';
-  node.classList.remove('is-active', 'is-scrollable');
+  node.classList.remove('is-active', 'is-leaving', 'is-scrollable');
 
-  // Replace cross-origin iframes in the PDF clone with a static label card
+  // Remove interactive overlays not meant for static PDF pages
+  node.querySelectorAll('.slide__frame-rail, .slide__frame-cue, .image-placeholder__magic-btn').forEach((el) => el.remove());
+
+  // Replace cross-origin iframes in the PDF clone with a clean static card
   node.querySelectorAll('iframe.video-card__iframe').forEach((iframe) => {
     const placeholder = document.createElement('div');
     placeholder.className = 'video-card__play';
@@ -103,9 +132,40 @@ function prepareClone(node, width, height) {
   return node;
 }
 
+/**
+ * Flatten DOM slides into PDF pages: single-frame slides produce 1 page;
+ * multi-frame slides produce 1 page per vertical frame (inheriting the pinned badge).
+ */
+function buildExportPages(slideEls) {
+  const pages = [];
+  slideEls.forEach((slideEl, slideIdx) => {
+    if (slideEl.classList.contains('slide--multiframe')) {
+      const pinnedBadge = slideEl.querySelector(':scope > .badge--pinned');
+      const frameEls = Array.from(slideEl.querySelectorAll('.slide__frame'));
+      frameEls.forEach((frameEl, frameIdx) => {
+        const wrapper = document.createElement('section');
+        wrapper.className = frameEl.className.replace(/\bslide__frame\b/, 'slide');
+        if (slideEl.style.fontFamily) wrapper.style.fontFamily = slideEl.style.fontFamily;
+        if (pinnedBadge) {
+          const badgeClone = pinnedBadge.cloneNode(true);
+          badgeClone.classList.remove('badge--pinned');
+          wrapper.appendChild(badgeClone);
+        }
+        Array.from(frameEl.childNodes).forEach((child) => {
+          wrapper.appendChild(child.cloneNode(true));
+        });
+        pages.push({ label: `${slideIdx + 1}.${frameIdx + 1}`, node: wrapper });
+      });
+    } else {
+      pages.push({ label: `${slideIdx + 1}`, node: slideEl.cloneNode(true) });
+    }
+  });
+  return pages;
+}
+
 export async function exportDeckToPdf(filename) {
-  const slides = Array.from(document.querySelectorAll('.slide'));
-  if (!slides.length) {
+  const slideEls = Array.from(document.querySelectorAll('#slides > .slide'));
+  if (!slideEls.length) {
     throw new Error('No slides to export');
   }
 
@@ -122,30 +182,43 @@ export async function exportDeckToPdf(filename) {
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
 
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bgColor = rootStyle.getPropertyValue('--color-bg').trim() || '#fffef7';
+  const bgSurface = rootStyle.getPropertyValue('--background-surface').trim() || bgColor;
+
+  // Isolated 1920x1080 offscreen host immune to Overview mode, Edit Drawer, or mobile width
   const tempHost = document.createElement('div');
   tempHost.style.position = 'fixed';
-  tempHost.style.left = '-9999px';
+  tempHost.style.left = '-10000px';
   tempHost.style.top = '0';
-  tempHost.style.width = `${pageWidth}px`;
+  tempHost.style.width = `${EXPORT_WIDTH}px`;
+  tempHost.style.minHeight = `${EXPORT_HEIGHT}px`;
+  tempHost.style.background = bgSurface;
   tempHost.style.pointerEvents = 'none';
-  tempHost.style.opacity = '0';
+  tempHost.style.zIndex = '-1';
   document.body.appendChild(tempHost);
 
+  const exportPages = buildExportPages(slideEls);
   let rendered = 0;
   const failedSlides = [];
+
   try {
-    for (let i = 0; i < slides.length; i += 1) {
-      const slide = slides[i];
-      // Render each slide in isolation: one bad slide (CORS image, OOM in
-      // html2canvas) should skip that page, not abort the whole export.
+    for (let i = 0; i < exportPages.length; i += 1) {
+      const { label, node } = exportPages[i];
       try {
-        const rect = slide.getBoundingClientRect();
-        const clone = slide.cloneNode(true);
-        prepareClone(clone, rect.width || 1920, rect.height || 1080);
-        tempHost.appendChild(clone);
+        prepareClone(node);
+        tempHost.appendChild(node);
         try {
+          await hydrateImages(node);
           await new Promise((resolve) => requestAnimationFrame(resolve));
-          const canvas = await html2canvas(clone, { backgroundColor: '#fffef7', scale: 2, useCORS: true });
+          const canvas = await html2canvas(node, {
+            backgroundColor: bgColor,
+            scale: 1.5,
+            width: EXPORT_WIDTH,
+            windowWidth: EXPORT_WIDTH,
+            windowHeight: EXPORT_HEIGHT,
+            useCORS: true,
+          });
 
           const ratio = Math.min(pageWidth / canvas.width, pageHeight / canvas.height);
           const imgWidth = canvas.width * ratio;
@@ -156,18 +229,17 @@ export async function exportDeckToPdf(filename) {
           if (rendered > 0) {
             pdf.addPage();
           }
-          const imgData = canvas.toDataURL('image/png', 1.0);
+          const imgData = canvas.toDataURL('image/png', 0.96);
           pdf.addImage(imgData, 'PNG', x, y, imgWidth, imgHeight, undefined, 'FAST');
           rendered += 1;
         } finally {
-          // Always remove the clone, even if html2canvas threw mid-render.
-          if (clone.parentNode === tempHost) {
-            tempHost.removeChild(clone);
+          if (node.parentNode === tempHost) {
+            tempHost.removeChild(node);
           }
         }
       } catch (slideError) {
-        console.warn(`PDF export: skipping slide ${i + 1}`, slideError);
-        failedSlides.push(i + 1);
+        console.warn(`PDF export: skipping page ${label}`, slideError);
+        failedSlides.push(label);
       }
     }
   } finally {
@@ -182,5 +254,5 @@ export async function exportDeckToPdf(filename) {
 
   const finalName = `${sanitizeFileName(filename || getDeckName())}.pdf`;
   pdf.save(finalName);
-  return { name: finalName, rendered, total: slides.length, failedSlides };
+  return { name: finalName, rendered, total: exportPages.length, failedSlides };
 }

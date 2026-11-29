@@ -102,6 +102,13 @@ function createDrawer(config) {
   };
 }
 
+const OVERLAY_BLOCKER_SELECTOR =
+  '.modal-base.is-open, .cheat-console.is-open, .image-modal.is-active, .slide-index.is-open';
+
+function hasTopOverlay() {
+  return Boolean(document.querySelector(OVERLAY_BLOCKER_SELECTOR));
+}
+
 function openDrawer(drawer) {
   if (!drawer || drawer.isOpen) return;
   const { element, trapFocus: shouldTrapFocus } = drawer;
@@ -111,16 +118,15 @@ function openDrawer(drawer) {
 
   element.classList.remove('is-closing');
   element.removeAttribute('inert');
-  element.classList.add('is-open', 'is-springing');
+  element.classList.add('is-open');
   element.setAttribute('aria-hidden', 'false');
-  element.addEventListener('animationend', () => element.classList.remove('is-springing'), { once: true });
 
   if (shouldTrapFocus) {
     drawer.keydownHandler = (event) => {
+      if (hasTopOverlay()) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        // Escape while typing exits the field, not the whole drawer —
-        // closing mid-edit can discard the last few seconds of typing.
+        event.stopPropagation();
         const active = document.activeElement;
         if (
           active &&
@@ -140,14 +146,16 @@ function openDrawer(drawer) {
     document.addEventListener('keydown', drawer.keydownHandler, true);
   }
 
-  // Add click-outside-to-close handler
+  // Click-outside-to-close handler (ignores clicks while a modal or popover is open above drawer)
   drawer.clickOutsideHandler = (event) => {
-    if (!element.contains(event.target)) {
-      closeDrawer(drawer, { restoreFocus: true });
+    if (hasTopOverlay()) return;
+    const target = event.target;
+    if (target instanceof Element) {
+      if (element.contains(target)) return;
+      if (target.closest('.custom-select__dropdown, .add-slide-popover, .toast-container')) return;
     }
+    closeDrawer(drawer, { restoreFocus: true });
   };
-  // Use a slight delay to prevent the opening click from immediately closing
-  // the drawer; tracked so a close within that window can cancel it.
   drawer.clickOutsideTimeout = setTimeout(() => {
     drawer.clickOutsideTimeout = null;
     if (drawer.isOpen && drawer.clickOutsideHandler) {
@@ -187,24 +195,27 @@ function closeDrawer(drawer, options = {}) {
     drawer.clickOutsideHandler = null;
   }
 
-  // Wait for close animation to complete
-  const onAnimationEnd = () => {
-    element.removeEventListener('animationend', onAnimationEnd);
+  let finished = false;
+  const finishClose = () => {
+    if (finished) return;
+    finished = true;
+    element.removeEventListener('animationend', onEnd);
+    element.removeEventListener('transitionend', onEnd);
     element.classList.remove('is-open', 'is-closing');
     element.setAttribute('inert', '');
     drawer.previousFocus = null;
     drawer.onClose?.(drawer);
   };
+  const onEnd = (event) => {
+    if (event.target !== element) return;
+    finishClose();
+  };
 
-  element.addEventListener('animationend', onAnimationEnd);
+  element.addEventListener('animationend', onEnd);
+  element.addEventListener('transitionend', onEnd);
 
-  // Fallback in case animation doesn't fire
-  setTimeout(() => {
-    if (element.classList.contains('is-closing')) {
-      element.removeEventListener('animationend', onAnimationEnd);
-      onAnimationEnd();
-    }
-  }, 500);
+  // Fast fallback in case reduced-motion or mobile disables animations
+  setTimeout(finishClose, 280);
 }
 
 export {

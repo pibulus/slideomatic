@@ -12,8 +12,17 @@
 @import '/css/modals.css';
 @import '/css/animations.css';
 
-/* Cheat Console ---------------------------------------------------------- */
+/* Unified SVG icon sizing */
+.ui-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* Studio / Cheat Console (isolated onto --ui-* warm paper tokens) --------- */
 .cheat-console {
+  --color-ink: var(--ui-ink, #1e1714);
+  --color-muted: var(--ui-muted, #57524e);
   position: fixed;
   inset: 0;
   display: flex;
@@ -21,8 +30,10 @@
   justify-content: center;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.2s ease;
-  z-index: 1400;
+  transition: opacity 200ms ease;
+  z-index: var(--z-modal-top, 10002);
+  font-family: var(--ui-font-sans);
+  color: var(--ui-ink, #1e1714);
 }
 
 .cheat-console.is-open {
@@ -33,24 +44,31 @@
 .cheat-console__backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(7, 7, 15, 0.6);
+  background: rgba(var(--warm-black-rgb), 0.72);
   backdrop-filter: blur(6px);
 }
 
 .cheat-console__panel {
   position: relative;
-  width: min(520px, 90vw);
+  width: min(540px, calc(100vw - 24px));
   max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  background: var(--slide-bg, var(--surface-cream-2));
-  border: 3px solid var(--color-ink, #111);
-  border-radius: 16px;
-  box-shadow: 16px 16px 0 rgba(var(--warm-black-rgb), 0.25);
+  background: var(--ui-surface, #fffef7);
+  color: var(--ui-ink, #1e1714);
+  border: 3px solid var(--ui-ink, #1e1714);
+  border-radius: 22px;
+  box-shadow: 12px 12px 0 rgba(var(--warm-black-rgb), 0.24);
   padding: 24px;
   z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 16px;
   overflow-y: auto;
+  transform: scale(0.97) translateY(10px);
+  transition: transform 220ms var(--ease-out, ease-out);
+}
+
+.cheat-console.is-open .cheat-console__panel {
+  transform: scale(1) translateY(0);
 }
 
 .cheat-console__header {
@@ -58,36 +76,32 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid rgba(var(--warm-black-rgb), 0.14);
+}
+
+.cheat-console__header h2 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink, #1e1714);
 }
 
 .cheat-console__eyebrow {
-  font-size: 0.85rem;
+  font-family: var(--ui-font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--color-muted, #444);
-  margin-bottom: 4px;
-}
-
-.cheat-console__close {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--color-surface-alt, #ffdfe9);
-  border: 2px solid var(--color-ink, #111);
-  border-radius: 999px;
-  font-size: 1.5rem;
-  line-height: 1;
-  cursor: pointer;
-  color: var(--color-ink, #111);
-  box-shadow: 4px 4px 0 rgba(var(--warm-black-rgb), 0.18);
+  letter-spacing: 0.12em;
+  color: var(--ui-muted, #57524e);
+  margin: 0 0 4px;
 }
 
 .cheat-console__hint {
-  font-size: 0.95rem;
-  color: var(--color-muted, #444);
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: var(--ui-muted, #57524e);
   margin: 0;
 }
 
@@ -98,97 +112,170 @@
 
 .cheat-console__textarea {
   width: 100%;
-  border: 2px solid var(--color-ink, #111);
-  border-radius: 12px;
-  padding: 12px 82px 12px 12px;
-  font-size: 1rem;
-  font-family: inherit;
+  border: 2px solid var(--ui-ink, #1e1714);
+  border-radius: 14px;
+  padding: 12px 68px 12px 14px;
+  font-size: 0.98rem;
+  font-family: var(--ui-font-sans);
+  line-height: 1.45;
   resize: vertical;
   min-height: 120px;
-  background: var(--warm-white);
+  background: var(--ui-surface, #fffef7);
+  color: var(--ui-ink, #1e1714);
+}
+
+.cheat-console__textarea:focus-visible {
+  outline: 3px solid var(--riso-blue, #0078BF);
+  outline-offset: 2px;
+}
+
+.cheat-console__textarea:focus {
+  outline: none;
+  border-color: var(--ui-ink, #1e1714);
+  box-shadow: 0 0 0 3px rgba(var(--warm-black-rgb), 0.16);
 }
 
 .cheat-console__mic {
   position: absolute;
   top: 10px;
   right: 10px;
-  min-width: 56px;
-  min-height: 44px;
-  border: 2px solid var(--color-ink, #111);
-  border-radius: 999px;
-  background: var(--color-surface, #ff9ff3);
-  color: var(--color-ink, #111);
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--ui-ink, #1e1714);
+  border-radius: 12px;
+  background: var(--ui-panel, #fbf1e4);
+  color: var(--ui-ink, #1e1714);
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 4px 4px 0 rgba(var(--warm-black-rgb), 0.2);
+  box-shadow: 2px 2px 0 rgba(var(--warm-black-rgb), 0.16);
+  transition: transform 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.cheat-console__mic:hover:not(:disabled) {
+  background: var(--riso-yellow, #FFE800);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.22);
+}
+
+.cheat-console__mic:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: none;
 }
 
 .cheat-console__mic.is-recording {
-  background: var(--riso-red);
-  color: var(--warm-white);
+  background: var(--riso-red, #FF665E);
+  color: var(--ui-surface, #fffef7);
 }
 
 .cheat-console__mic:disabled {
-  opacity: 0.62;
+  opacity: 0.55;
   cursor: not-allowed;
   box-shadow: none;
 }
 
+.cheat-console__options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cheat-console__replace-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ui-ink, #1e1714);
+  cursor: pointer;
+}
+
+.cheat-console__replace-toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ui-ink, #1e1714);
+}
+
 .cheat-console__actions {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .cheat-console__btn {
   flex: 1;
   min-height: 44px;
-  padding: 12px 16px;
-  border-radius: 999px;
-  border: 2px solid var(--color-ink, #111);
-  background: var(--color-surface-alt, #ffdfe9);
-  color: var(--color-ink, #111);
-  font-weight: 600;
+  padding: 11px 16px;
+  border-radius: 12px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  background: var(--ui-panel, #fbf1e4);
+  color: var(--ui-ink, #1e1714);
+  font-family: var(--ui-font-mono);
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   cursor: pointer;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.18);
+  transition: transform 110ms ease, box-shadow 110ms ease, background 120ms ease;
+}
+
+.cheat-console__btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 rgba(var(--warm-black-rgb), 0.24);
+  background: var(--ui-control-bg, #f1e6d6);
 }
 
 .cheat-console__btn--primary {
-  background: var(--color-accent, #feca57);
+  background: var(--ui-ink, #1e1714);
+  color: var(--ui-surface, #fffef7);
+}
+
+.cheat-console__btn--primary:hover:not(:disabled) {
+  background: #332722;
+  color: var(--ui-surface, #fffef7);
 }
 
 .cheat-console__btn:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .cheat-console__btn:not(:disabled):active {
-  transform: translateY(1px);
-  box-shadow: inset 0 2px 0 rgba(var(--warm-black-rgb), 0.2);
+  transform: translate(2px, 2px);
+  box-shadow: none;
 }
 
 .cheat-console__status {
-  min-height: 1.4rem;
-  font-size: 0.95rem;
+  min-height: 1.3rem;
+  font-size: 0.88rem;
+  font-weight: 600;
   margin: 0;
-  color: var(--color-muted, #444);
+  color: var(--ui-muted, #57524e);
 }
 
 .cheat-console__status[data-state='error'] {
-  color: #8c4a1e;
+  color: #9f2d20;
 }
 
 .cheat-console__status[data-state='success'] {
-  color: #0c8d43;
+  color: #065f46;
 }
 
 .cheat-console__footer {
-  font-size: 0.85rem;
+  font-family: var(--ui-font-mono);
+  font-size: 0.72rem;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--color-muted, #555);
+  letter-spacing: 0.1em;
+  color: var(--ui-muted, #57524e);
   margin: 0;
   text-align: center;
+  opacity: 0.8;
 }
 
 body.cheat-console-open {
@@ -197,10 +284,9 @@ body.cheat-console-open {
 
 @media (max-width: 480px) {
   .cheat-console__panel {
-    width: calc(100vw - 24px);
     padding: 18px;
     gap: 14px;
-    box-shadow: 10px 12px 0 rgba(var(--warm-black-rgb), 0.25);
+    box-shadow: 8px 8px 0 rgba(var(--warm-black-rgb), 0.24);
   }
 
   .cheat-console__actions {

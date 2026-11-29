@@ -131,19 +131,24 @@
   /* Transitions */
   --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
   --ease-smooth: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Z-Index Scale — the full ladder, no literals elsewhere */
   --z-grain: 0;
   --z-slide-active: 2;
-  --z-hud: 5;
+  --z-edge-nav: 3;
+  --z-frame-rail: 4;
+  --z-hud: 20;
+  --z-radio-dock: 25;
   --z-drawer: 1000;
   --z-slide-index: 1200;
   --z-loading: 9999;
   --z-modal: 10000;          /* base modal layer (image modal) */
   --z-modal-raised: 10001;   /* standard modals: notes, settings, modal-base */
-  --z-modal-top: 10002;      /* intro + share, must beat standard modals */
+  --z-modal-top: 10002;      /* share + studio console, above standard modals */
   --z-hints: 10003;          /* help overlay above all modals */
   --z-share-protect: 10004;  /* protective cover, top of the modal stack */
+  --z-popover: 10005;        /* custom select dropdowns & quick popovers */
   --z-toast: 10010;          /* toasts float above everything modal */
   --z-tooltip: 10001;
 }

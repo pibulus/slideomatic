@@ -108,8 +108,21 @@ export async function handler(event) {
   const blocked = await guardSpend(event, headers, true);
   if (blocked) return blocked;
 
-  const providers = [searchPexels, searchUnsplash];
-  const settled = await Promise.allSettled(providers.map((fn) => fn(query, page)));
+  const activeProviders = [];
+  if (process.env.PEXELS_API_KEY) activeProviders.push(searchPexels);
+  if (process.env.UNSPLASH_ACCESS_KEY) activeProviders.push(searchUnsplash);
+
+  if (activeProviders.length === 0) {
+    return {
+      statusCode: 503,
+      headers,
+      body: JSON.stringify({
+        error: { message: 'Photo search is not configured on this server yet.' },
+      }),
+    };
+  }
+
+  const settled = await Promise.allSettled(activeProviders.map((fn) => fn(query, page)));
 
   const lists = [];
   const providerErrors = [];
@@ -123,14 +136,12 @@ export async function handler(event) {
 
   const results = interleave(lists);
 
-  // Every provider failing (or none configured) is the only real error; a
-  // partial failure still returns whatever succeeded.
-  if (results.length === 0 && lists.length === 0) {
+  if (lists.length === 0) {
     return {
       statusCode: 502,
       headers,
       body: JSON.stringify({
-        error: { message: `Image search unavailable: ${providerErrors.join('; ') || 'no providers configured'}` },
+        error: { message: `Photo search failed: ${providerErrors.join('; ')}` },
       }),
     };
   }

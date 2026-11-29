@@ -442,3 +442,96 @@ test('share handler and asset handler reject HTML, SVG, and XHTML data URLs to p
   assert.equal(assetRes.statusCode, 415);
   assert.equal(assetRes.headers['X-Content-Type-Options'], 'nosniff');
 });
+
+test('share handler externalizes multi-frame slide images, extracts OG themeAccent/frames[0], and dedups when list() omits metadata', async () => {
+  const { getStore, stores } = createMemoryStores();
+  // Simulate real @netlify/blobs list() which returns ONLY { key } (no metadata!)
+  const realishGetStore = (name) => {
+    const store = getStore(name);
+    return {
+      ...store,
+      async list() {
+        const res = await store.list();
+        return { blobs: res.blobs.map(({ key }) => ({ key })) };
+      },
+    };
+  };
+  const deps = { getStore: realishGetStore, connectLambda: () => {} };
+
+  const firstPost = await handler(
+    {
+      httpMethod: 'POST',
+      headers: { host: 'slideomatic.app', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({
+        slides: [
+          {
+            badge: 'Frames',
+            frames: [
+              {
+                type: 'standard',
+                headline: 'Multi-Frame Proof',
+                body: ['First step explanation'],
+                image: { src: '', alt: 'Empty slot skipped for OG' },
+              },
+              {
+                type: 'image',
+                caption: 'Step 2 chart',
+                image: {
+                  src: `data:image/png;base64,${TINY_PNG_BASE64}`,
+                  alt: 'Frame two graphic',
+                  originalFilename: 'frame2.png',
+                },
+              },
+            ],
+          },
+        ],
+        theme: { 'color-accent': '#feca57', 'color-bg': '#fffbf3' },
+      }),
+    },
+    deps
+  );
+
+  assert.equal(firstPost.statusCode, 200);
+  const created = JSON.parse(firstPost.body);
+  const assetStore = stores.get(STORE_NAMES.ASSETS);
+  assert.equal(assetStore.items.size, 1);
+
+  const metaRes = await handler(
+    {
+      httpMethod: 'GET',
+      headers: { host: 'slideomatic.app' },
+      queryStringParameters: { id: created.id, meta: '1' },
+    },
+    deps
+  );
+  assert.equal(metaRes.statusCode, 200);
+  const meta = JSON.parse(metaRes.body);
+  assert.equal(meta.title, 'Multi-Frame Proof');
+  assert.equal(meta.description, 'First step explanation');
+  assert.equal(meta.themeAccent, '#feca57');
+  assert.ok(meta.image && meta.image.includes('/.netlify/images?url='));
+
+  // Second share with identical image must globally dedup even though list() omitted metadata
+  const secondPost = await handler(
+    {
+      httpMethod: 'POST',
+      headers: { host: 'slideomatic.app', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({
+        slides: [
+          {
+            type: 'image',
+            image: {
+              src: `data:image/png;base64,${TINY_PNG_BASE64}`,
+              alt: 'Same dot in second share',
+            },
+          },
+        ],
+      }),
+    },
+    deps
+  );
+  assert.equal(secondPost.statusCode, 200);
+  const secondCreated = JSON.parse(secondPost.body);
+  assert.equal(secondCreated.optimization.globalDeduplicatedCount, 1);
+  assert.equal(assetStore.items.size, 1);
+});

@@ -1,18 +1,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Edit Drawer Module
-// ═══════════════════════════════════════════════════════════════════════════
-//
-// Houses the edit drawer UI and slide editing helpers.
-// - Renders the quick-edit form and JSON editor
-// - Synchronizes quick edits with slide JSON
-// - Saves and duplicates slides, delegating to shared modules
-//
-// Dependencies: drawer-base.js, image-manager.js, base64-tokens.js, utils.js
-// Used by: main.js
-//
+// Edit Drawer Module (Frame-Aware Live Editor, Unified Images, Add Popover)
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { fileToBase64 } from './utils.js';
+import { deepClone } from './utils.js';
 import {
   prepareSlideForEditing,
   restoreBase64FromTokens,
@@ -23,14 +13,19 @@ import {
   setupImageReplaceButtons,
   setupImageMoveButtons,
   setupImageSearchButtons,
+  setupImageAiButtons,
+  setupImageFitButtons,
   setupImageDragReorder,
   removeImageByIndex,
   reorderSlideImages,
+  toggleImageFitByIndex,
   addImageToSlide,
   updateImageAltText,
 } from './slide-image-ui.js';
 import { updateSlideImageByIndex } from './image-utils.js';
+import { processImageFile } from './image-upload.js';
 import { openImageSearch } from './image-search-ui.js';
+import { askAIForImage, generateGraphVisualization } from './image-ai.js';
 import { setupAccordion } from './accordion.js';
 import { setupCustomSelect } from './custom-select.js';
 import {
@@ -48,29 +43,42 @@ import {
 import { persistSlides } from './deck-persistence.js';
 import { exportDeckToPdf } from './pdf-export.js';
 import { CONFIG, debug } from './constants.js';
+import { deriveDeckName } from './utils.js';
+import { pushUndoSnapshot } from './slide-actions.js';
+import {
+  isMultiFrame,
+  getFrameAt,
+  clampFrameIndex,
+  addFrameToSlide,
+  duplicateFrameStep,
+  updateFrameInSlide,
+  removeFrameFromSlide,
+  moveFrameInSlide,
+} from './slide-frames.js';
 import {
   getLayoutMeta,
   buildMainSections,
   buildActionsSection,
   buildAdvancedSection,
+  buildThemeControlsHtml,
+  buildAddSlidePopoverHtml,
 } from './edit-drawer-forms.js';
-
-// ═══════════════════════════════════════════════════════════════════════════
-// CONSTANTS
-// ═══════════════════════════════════════════════════════════════════════════
+import { iconSvg } from './icons.js';
 
 const AUTO_SAVE_DELAY_MS = CONFIG.AUTO_SAVE_DELAY_MS;
 
-// ═══════════════════════════════════════════════════════════════════════════
-// MODULE STATE - Event Listener Tracking
-// ═══════════════════════════════════════════════════════════════════════════
-
 let activeFormListeners = [];
+let activeThemeListeners = [];
 let autoSaveTimeout = null;
-let moduleImagePicker = null; // Reused across edit drawer renders to prevent DOM leak
+let jsonAutoSaveTimeout = null;
+let altSaveTimeout = null;
+let moduleImagePicker = null;
 let drawerDictationSession = null;
 let renderedSlideIndex = -1;
+let renderedFrameIndex = 0;
 let renderedSlideRef = null;
+let jsonSyncBroken = false;
+let addPopoverEl = null;
 
 function isRenderedSlideStillCurrent(ctx) {
   if (renderedSlideIndex < 0 || !renderedSlideRef) return false;
@@ -85,19 +93,30 @@ function updateRenderedSlide(ctx, index, nextSlide) {
   }
 }
 
+function getActiveFrameIndex(ctx, slide) {
+  const raw = typeof ctx.getCurrentFrameIndex === 'function' ? ctx.getCurrentFrameIndex() : 0;
+  return clampFrameIndex(slide, raw);
+}
+
 export function cancelPendingEditDrawerWork() {
   if (autoSaveTimeout) {
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
   }
+  if (jsonAutoSaveTimeout) {
+    clearTimeout(jsonAutoSaveTimeout);
+    jsonAutoSaveTimeout = null;
+  }
+  if (altSaveTimeout) {
+    clearTimeout(altSaveTimeout);
+    altSaveTimeout = null;
+  }
   renderedSlideIndex = -1;
+  renderedFrameIndex = 0;
   renderedSlideRef = null;
+  closeAddSlidePopover();
 }
 
-/**
- * Clean up all event listeners before re-rendering form
- * Prevents memory leaks from accumulated listeners
- */
 function cleanupFormListeners() {
   stopDrawerDictation();
   activeFormListeners.forEach(({ element, event, handler, options }) => {
@@ -109,20 +128,34 @@ function cleanupFormListeners() {
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
   }
+  if (jsonAutoSaveTimeout) {
+    clearTimeout(jsonAutoSaveTimeout);
+    jsonAutoSaveTimeout = null;
+  }
+  if (altSaveTimeout) {
+    clearTimeout(altSaveTimeout);
+    altSaveTimeout = null;
+  }
 }
 
-/**
- * Called when the drawer closes: flush any pending debounced autosave now
- * (while the form + current index still match the edited slide) instead of
- * letting the timer fire later against whatever slide is then current, then
- * drop listeners and stop dictation.
- */
 export function flushPendingEditDrawerWork(context) {
+  closeAddSlidePopover();
+  const hasPending = Boolean(autoSaveTimeout || jsonAutoSaveTimeout || altSaveTimeout);
   if (autoSaveTimeout) {
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
+  }
+  if (jsonAutoSaveTimeout) {
+    clearTimeout(jsonAutoSaveTimeout);
+    jsonAutoSaveTimeout = null;
+  }
+  if (altSaveTimeout) {
+    clearTimeout(altSaveTimeout);
+    altSaveTimeout = null;
+  }
+  if (hasPending) {
     try {
-      autoSaveSlide(context);
+      commitJsonTextareaToSlide(context, { silent: true });
     } catch (error) {
       console.warn('Failed to flush pending edit on drawer close:', error);
     }
@@ -130,16 +163,11 @@ export function flushPendingEditDrawerWork(context) {
   cleanupFormListeners();
 }
 
-/**
- * Register an event listener for cleanup tracking
- */
 function addTrackedListener(element, event, handler, options) {
   if (!element) return;
   element.addEventListener(event, handler, options);
   activeFormListeners.push({ element, event, handler, options });
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
 
 function ensureContext(context) {
   if (!context) {
@@ -163,7 +191,6 @@ function ensureContext(context) {
       throw new Error(`Edit drawer context is missing required function "${key}"`);
     }
   });
-
   return context;
 }
 
@@ -172,149 +199,245 @@ function commitCurrentDrawerEdits(ctx) {
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
   }
-  if (!isRenderedSlideStillCurrent(ctx)) {
-    return;
+  if (jsonAutoSaveTimeout) {
+    clearTimeout(jsonAutoSaveTimeout);
+    jsonAutoSaveTimeout = null;
   }
+  if (altSaveTimeout) {
+    clearTimeout(altSaveTimeout);
+    altSaveTimeout = null;
+  }
+  if (!isRenderedSlideStillCurrent(ctx)) return;
   syncQuickEditToJSON(ctx);
+  commitJsonTextareaToSlide(ctx, { silent: true, replaceDom: false });
+}
+
+function setJsonStatus(state, text) {
+  const badge = document.getElementById('json-editor-status');
+  if (!badge) return;
+  badge.dataset.state = state;
+  badge.textContent = text;
+}
+
+function commitJsonTextareaToSlide(context, { silent = false, replaceDom = true, coalesceTag = '' } = {}) {
+  const ctx = ensureContext(context);
+  if (!isRenderedSlideStillCurrent(ctx)) return false;
+
   const textarea = document.getElementById('slide-json-editor');
-  if (!(textarea instanceof HTMLTextAreaElement)) return;
+  if (!(textarea instanceof HTMLTextAreaElement)) return false;
+
   try {
-    const parsed = JSON.parse(textarea.value);
-    const idx = renderedSlideIndex;
-    const orig = ctx.getSlides()[idx];
-    if (orig && orig === renderedSlideRef) {
-      const restored = restoreBase64FromTokens(parsed, orig);
-      updateRenderedSlide(ctx, idx, restored);
+    const editedSlide = JSON.parse(textarea.value);
+    const slides = ctx.getSlides();
+    const targetIndex = renderedSlideIndex;
+    const originalSlide = slides[targetIndex];
+    if (!originalSlide || originalSlide !== renderedSlideRef) return false;
+
+    const restoredSlide = restoreBase64FromTokens(editedSlide, originalSlide);
+    if (JSON.stringify(restoredSlide) === JSON.stringify(originalSlide)) {
+      return true;
     }
+
+    pushUndoSnapshot({ coalesceTag });
+    updateRenderedSlide(ctx, targetIndex, restoredSlide);
+    if (replaceDom) {
+      ctx.replaceSlideAt(targetIndex, { focus: false, frameIndex: renderedFrameIndex });
+    }
+    textarea.classList.remove('edit-drawer__textarea--needs-fix');
+    setJsonStatus('valid', 'Valid JSON');
+    jsonSyncBroken = false;
+
+    if (!silent) {
+      ctx.showHudStatus('Saved', 'success');
+      setTimeout(() => ctx.hideHudStatus(), 750);
+    }
+    return true;
   } catch {
-    // Keep existing slide state if JSON is temporarily invalid
+    textarea.classList.add('edit-drawer__textarea--needs-fix');
+    setJsonStatus('error', 'Syntax error');
+    return false;
   }
-}
-
-function applyLayoutToCurrentSlide(ctx, layout, variant) {
-  const template = ctx.getSlideTemplate(layout);
-  if (!template) {
-    ctx.showHudStatus(`No template for "${layout}" yet`, 'info');
-    setTimeout(() => ctx.hideHudStatus(), 2000);
-    return;
-  }
-
-  // Flush any in-progress quick-edit typing before switching layout
-  commitCurrentDrawerEdits(ctx);
-
-  const slides = ctx.getSlides();
-  const currentIndex = ctx.getCurrentIndex();
-  const currentSlide = slides[currentIndex];
-  if (!currentSlide) return;
-
-  const mergedSlide = mergeSlideWithTemplate(template, currentSlide);
-
-  // Apply variant if present and type matches
-  if (layout === 'standard' && variant) {
-    mergedSlide.layout = variant;
-    delete mergedSlide.variant;
-  } else if ((layout === 'split' || layout === 'quote') && variant) {
-    mergedSlide.variant = variant;
-    delete mergedSlide.layout;
-  } else {
-    delete mergedSlide.layout;
-    if (layout !== 'split' && layout !== 'quote') delete mergedSlide.variant;
-  }
-
-  updateRenderedSlide(ctx, currentIndex, mergedSlide);
-  ctx.replaceSlideAt(currentIndex);
-  renderEditForm(ctx);
-
-  const label = getLayoutMeta(layout)?.label || layout;
-  ctx.showHudStatus(`✓ Switched to ${label}`, 'success');
-  setTimeout(() => ctx.hideHudStatus(), 1600);
-}
-
-function applyVariantToCurrentSlide(ctx, variant) {
-  commitCurrentDrawerEdits(ctx);
-  const slides = ctx.getSlides();
-  const currentIndex = ctx.getCurrentIndex();
-  const currentSlide = slides[currentIndex];
-  if (!currentSlide) return;
-
-  const updatedSlide = JSON.parse(JSON.stringify(currentSlide));
-  const type = updatedSlide.type || 'standard';
-  if (type === 'standard') {
-    if (!variant || variant === 'default') {
-      delete updatedSlide.layout;
-    } else {
-      updatedSlide.layout = variant;
-    }
-  } else if (type === 'split' || type === 'quote') {
-    if (!variant || variant === 'default' || variant === 'simple') {
-      delete updatedSlide.variant;
-    } else {
-      updatedSlide.variant = variant;
-    }
-  }
-
-  updateRenderedSlide(ctx, currentIndex, updatedSlide);
-  ctx.replaceSlideAt(currentIndex);
-  renderEditForm(ctx);
-  ctx.showHudStatus('✓ Layout updated', 'success');
-  setTimeout(() => ctx.hideHudStatus(), 1400);
 }
 
 /**
- * Set up quick-edit field synchronization using event delegation
- * This prevents listener accumulation by using a single delegated handler
+ * Preserves relative positions of inline code/chart/table/video objects inside `body`
+ * while editing the text/callout lines in the textarea.
  */
-function setupQuickEditSync(context) {
-  const content = document.getElementById('edit-drawer-content');
-  if (!content) return;
-
-  // Use event delegation on the container instead of individual inputs
-  const handleInput = (event) => {
-    const input = event.target;
-    if (!(input instanceof Element) || !input.matches('[data-field]')) return;
-
-    syncQuickEditToJSON(context);
-
-    // Check if auto-save is enabled
-    const autoSaveToggle = document.getElementById('autosave-toggle');
-    const isAutoSaveEnabled = (autoSaveToggle instanceof HTMLInputElement) ? autoSaveToggle.checked : true;
-
-    if (isAutoSaveEnabled) {
-      // Auto-save after idle typing
-      clearTimeout(autoSaveTimeout);
-      autoSaveTimeout = setTimeout(() => {
-        autoSaveSlide(context);
-      }, AUTO_SAVE_DELAY_MS);
-    }
-  };
-
-  addTrackedListener(content, 'input', handleInput);
-}
-
-let jsonSyncBroken = false;
-
 function mergeBodyLinesWithObjects(rawText, existingBody) {
-  const preservedObjects = Array.isArray(existingBody)
-    ? existingBody.filter(
-        (entry) =>
-          entry &&
-          typeof entry === 'object' &&
-          !(entry.callout && !entry.title && typeof entry.body === 'string')
-      )
-    : [];
-
   const textLines = rawText
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
 
-  if (preservedObjects.length > 0) {
-    return [...textLines, ...preservedObjects];
+  if (!Array.isArray(existingBody)) {
+    return rawText.includes('\n') ? textLines : rawText;
   }
-  if (rawText.includes('\n') || Array.isArray(existingBody)) {
+
+  const isInlineObject = (entry) =>
+    Boolean(
+      entry &&
+      typeof entry === 'object' &&
+      !(entry.callout && !entry.title && typeof entry.body === 'string')
+    );
+
+  const hasObjects = existingBody.some(isInlineObject);
+  if (!hasObjects) {
     return textLines;
   }
-  return rawText;
+
+  // Keep each inline object anchored in its original relative slot
+  const result = [];
+  let textCursor = 0;
+  existingBody.forEach((entry) => {
+    if (isInlineObject(entry)) {
+      result.push(entry);
+    } else if (textCursor < textLines.length) {
+      result.push(textLines[textCursor]);
+      textCursor += 1;
+    }
+  });
+  while (textCursor < textLines.length) {
+    result.push(textLines[textCursor]);
+    textCursor += 1;
+  }
+  return result;
+}
+
+function applyFieldsToTarget(slideObj, frameIndex, inputs) {
+  const multi = isMultiFrame(slideObj);
+  const unit = multi ? slideObj.frames[clampFrameIndex(slideObj, frameIndex)] : slideObj;
+  if (!unit) return;
+
+  inputs.forEach((input) => {
+    if (!(input instanceof HTMLInputElement) && !(input instanceof HTMLTextAreaElement)) return;
+
+    // Slide-root fields (e.g. pinned badge)
+    const rootField = input.dataset.rootField;
+    if (rootField) {
+      const val = input.value;
+      if (val === '' || val == null) {
+        delete slideObj[rootField];
+        if (!multi) delete unit[rootField];
+      } else {
+        slideObj[rootField] = val;
+      }
+      return;
+    }
+
+    const field = input.dataset.field;
+    if (!field) return;
+
+    const rawValue = input.value;
+    let finalValue = rawValue;
+
+    if (field === 'body') {
+      finalValue = mergeBodyLinesWithObjects(rawValue, unit.body);
+    } else if (field === 'left.body') {
+      finalValue = mergeBodyLinesWithObjects(rawValue, unit.left?.body);
+    } else if (field === 'right.body') {
+      finalValue = mergeBodyLinesWithObjects(rawValue, unit.right?.body);
+    }
+
+    if (field.startsWith('visual.')) {
+      const [, blockKind, subField] = field.split('.');
+      if (blockKind === 'code') {
+        if (!unit.code || typeof unit.code !== 'object') {
+          unit.code = { code: typeof unit.code === 'string' ? unit.code : '', lang: '', title: '' };
+        }
+        unit.code[subField] = rawValue;
+      } else if (blockKind === 'chart') {
+        if (!unit.chart || typeof unit.chart !== 'object') {
+          unit.chart = { chart: typeof unit.chart === 'string' ? unit.chart : 'bar', title: '', items: [] };
+        }
+        if (subField === 'type') {
+          unit.chart.chart = rawValue.trim() || 'bar';
+        } else if (subField === 'title') {
+          unit.chart.title = rawValue;
+        } else if (subField === 'items') {
+          unit.chart.items = rawValue
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => {
+              const idx = line.lastIndexOf(':');
+              if (idx === -1) return { label: line, value: 0 };
+              return {
+                label: line.slice(0, idx).trim(),
+                value: Number.parseFloat(line.slice(idx + 1).trim()) || 0,
+              };
+            });
+        }
+      } else if (blockKind === 'table') {
+        if (!unit.table || typeof unit.table !== 'object') {
+          unit.table = { title: '', headers: [], rows: [] };
+        }
+        if (subField === 'title') {
+          unit.table.title = rawValue;
+        } else if (subField === 'rows') {
+          const parsedRows = rawValue
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) =>
+              line
+                .replace(/^\||\|$/g, '')
+                .split('|')
+                .map((c) => c.trim())
+            );
+          unit.table.headers = parsedRows[0] || [];
+          unit.table.rows = parsedRows.slice(1);
+        }
+      } else if (blockKind === 'video') {
+        if (!unit.video || typeof unit.video !== 'object') {
+          unit.video = { src: typeof unit.video === 'string' ? unit.video : '', caption: '' };
+        }
+        unit.video[subField] = rawValue;
+      }
+      return;
+    }
+
+    if (field.includes('.')) {
+      const parts = field.split('.');
+      if (parts.length === 3 && ['pillars', 'items', 'samples', 'fonts'].includes(parts[0])) {
+        const arrName = parts[0];
+        const idx = Number.parseInt(parts[1], 10);
+        const prop = parts[2];
+        if (Array.isArray(unit[arrName]) && unit[arrName][idx]) {
+          if (prop === 'copy') {
+            delete unit[arrName][idx].body;
+            delete unit[arrName][idx].text;
+          }
+          if (prop === 'copy' && Array.isArray(unit[arrName][idx].copy) && typeof finalValue === 'string') {
+            const lines = finalValue.split('\n').map((l) => l.trim()).filter(Boolean);
+            unit[arrName][idx].copy = lines.length ? lines : [''];
+          } else if (finalValue === '' || finalValue == null) {
+            delete unit[arrName][idx][prop];
+          } else {
+            unit[arrName][idx][prop] = finalValue;
+          }
+        }
+      } else {
+        const [parent, child] = parts;
+        if (!unit[parent]) unit[parent] = {};
+        if (finalValue === '' || finalValue == null) {
+          delete unit[parent][child];
+        } else {
+          unit[parent][child] = finalValue;
+        }
+      }
+      return;
+    }
+
+    if (field === 'notes') {
+      delete unit.speaker_notes;
+    }
+
+    if (finalValue === '' || finalValue == null) {
+      delete unit[field];
+    } else {
+      unit[field] = finalValue;
+    }
+  });
 }
 
 function syncQuickEditToJSON(context) {
@@ -322,244 +445,82 @@ function syncQuickEditToJSON(context) {
   if (!(textarea instanceof HTMLTextAreaElement)) return true;
 
   try {
-    const slide = JSON.parse(textarea.value);
-    const inputs = document.querySelectorAll('[data-field]');
+    const slideObj = JSON.parse(textarea.value);
+    const content = document.getElementById('edit-drawer-content');
+    const inputs = content ? content.querySelectorAll('[data-field], [data-root-field]') : [];
+    applyFieldsToTarget(slideObj, renderedFrameIndex, inputs);
 
-    inputs.forEach((input) => {
-      if (!(input instanceof HTMLInputElement) && !(input instanceof HTMLTextAreaElement)) return;
-      
-      const field = input.dataset.field;
-      if (!field) return;
-
-      let rawValue = input.value;
-      let finalValue = rawValue;
-
-      if (field === 'body') {
-        // @ts-ignore - Body can be an array of strings and object blocks
-        finalValue = mergeBodyLinesWithObjects(rawValue, slide.body);
-      } else if (field === 'left.body') {
-        // @ts-ignore
-        finalValue = mergeBodyLinesWithObjects(rawValue, slide.left?.body);
-      } else if (field === 'right.body') {
-        // @ts-ignore
-        finalValue = mergeBodyLinesWithObjects(rawValue, slide.right?.body);
-      }
-
-      // Handle visual block fields ('visual.code.*', 'visual.chart.*', 'visual.table.*', 'visual.video.*')
-      if (field.startsWith('visual.')) {
-        const [, blockKind, subField] = field.split('.');
-        if (blockKind === 'code') {
-          if (!slide.code || typeof slide.code !== 'object') {
-            slide.code = { code: typeof slide.code === 'string' ? slide.code : '', lang: '', title: '' };
-          }
-          slide.code[subField] = rawValue;
-        } else if (blockKind === 'chart') {
-          if (!slide.chart || typeof slide.chart !== 'object') {
-            slide.chart = { chart: typeof slide.chart === 'string' ? slide.chart : 'bar', title: '', items: [] };
-          }
-          if (subField === 'type') {
-            slide.chart.chart = rawValue.trim() || 'bar';
-          } else if (subField === 'title') {
-            slide.chart.title = rawValue;
-          } else if (subField === 'items') {
-            slide.chart.items = rawValue
-              .split('\n')
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .map((line) => {
-                const idx = line.lastIndexOf(':');
-                if (idx === -1) return { label: line, value: 0 };
-                return {
-                  label: line.slice(0, idx).trim(),
-                  value: Number.parseFloat(line.slice(idx + 1).trim()) || 0,
-                };
-              });
-          }
-        } else if (blockKind === 'table') {
-          if (!slide.table || typeof slide.table !== 'object') {
-            slide.table = { title: '', headers: [], rows: [] };
-          }
-          if (subField === 'title') {
-            slide.table.title = rawValue;
-          } else if (subField === 'rows') {
-            const parsedRows = rawValue
-              .split('\n')
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .map((line) =>
-                line
-                  .replace(/^\||\|$/g, '')
-                  .split('|')
-                  .map((c) => c.trim())
-              );
-            slide.table.headers = parsedRows[0] || [];
-            slide.table.rows = parsedRows.slice(1);
-          }
-        } else if (blockKind === 'video') {
-          if (!slide.video || typeof slide.video !== 'object') {
-            slide.video = { src: typeof slide.video === 'string' ? slide.video : '', caption: '' };
-          }
-          slide.video[subField] = rawValue;
-        }
-        return;
-      }
-
-      // Handle nested fields (e.g., 'left.headline', 'pillars.0.title', 'items.0.label')
-      if (field.includes('.')) {
-        const parts = field.split('.');
-        if (parts.length === 3 && (parts[0] === 'pillars' || parts[0] === 'items')) {
-          const arrName = parts[0];
-          const idx = Number.parseInt(parts[1], 10);
-          const prop = parts[2];
-          if (Array.isArray(slide[arrName]) && slide[arrName][idx]) {
-            if (prop === 'copy') {
-              delete slide[arrName][idx].body;
-              delete slide[arrName][idx].text;
-            }
-            if (prop === 'copy' && Array.isArray(slide[arrName][idx].copy) && typeof finalValue === 'string') {
-              const lines = finalValue.split('\n').map((l) => l.trim()).filter(Boolean);
-              slide[arrName][idx].copy = lines.length ? lines : [''];
-            } else if (finalValue === '' || finalValue == null) {
-              delete slide[arrName][idx][prop];
-            } else {
-              slide[arrName][idx][prop] = finalValue;
-            }
-          }
-        } else {
-          const [parent, child] = parts;
-          if (!slide[parent]) slide[parent] = {};
-
-          if (finalValue === '' || finalValue == null) {
-            delete slide[parent][child];
-          } else {
-            slide[parent][child] = finalValue;
-          }
-        }
-      } else {
-        // Handle top-level fields
-        if (finalValue === '' || finalValue == null) {
-          delete slide[field];
-        } else {
-          // @ts-ignore - Body can be an array
-          slide[field] = finalValue;
-        }
-      }
-    });
-
-    textarea.value = JSON.stringify(slide, null, 2);
+    textarea.value = JSON.stringify(slideObj, null, 2);
+    setJsonStatus('valid', 'Valid JSON');
 
     if (jsonSyncBroken) {
       jsonSyncBroken = false;
       textarea.classList.remove('edit-drawer__textarea--needs-fix');
       if (context) {
         const ctx = ensureContext(context);
-        ctx.showHudStatus('✓ Back in sync', 'success');
-        setTimeout(() => ctx.hideHudStatus(), 1200);
+        ctx.showHudStatus('Back in sync', 'success');
+        setTimeout(() => ctx.hideHudStatus(), 1100);
       }
     }
     return true;
   } catch {
-    console.warn('Cannot sync quick-edit: invalid JSON');
+    setJsonStatus('error', 'Syntax error');
     if (!jsonSyncBroken) {
       jsonSyncBroken = true;
       textarea.classList.add('edit-drawer__textarea--needs-fix');
       if (context) {
         const ctx = ensureContext(context);
-        ctx.showHudStatus('JSON below needs a tweak — edits are waiting', 'info');
-        setTimeout(() => ctx.hideHudStatus(), 2500);
+        ctx.showHudStatus('Fix JSON syntax below to sync edits', 'info');
+        setTimeout(() => ctx.hideHudStatus(), 2400);
       }
     }
     return false;
   }
 }
 
-function autoSaveSlide(context) {
-  const ctx = ensureContext(context);
-  if (!isRenderedSlideStillCurrent(ctx)) {
-    return;
-  }
-  syncQuickEditToJSON(context);
+function setupQuickEditSync(context) {
+  const content = document.getElementById('edit-drawer-content');
+  if (!content) return;
 
-  const textarea = document.getElementById('slide-json-editor');
-  if (!(textarea instanceof HTMLTextAreaElement)) return;
+  const handleInput = (event) => {
+    const input = event.target;
+    if (!(input instanceof Element)) return;
 
-  try {
-    const editedSlide = JSON.parse(textarea.value);
-    const slides = ctx.getSlides();
-    const targetIndex = renderedSlideIndex;
-    const originalSlide = slides[targetIndex];
+    // Live raw JSON editing (previously unwired!)
+    if (input.id === 'slide-json-editor' && input instanceof HTMLTextAreaElement) {
+      try {
+        JSON.parse(input.value);
+        input.classList.remove('edit-drawer__textarea--needs-fix');
+        setJsonStatus('valid', 'Valid JSON');
+        clearTimeout(jsonAutoSaveTimeout);
+        jsonAutoSaveTimeout = setTimeout(() => {
+          commitJsonTextareaToSlide(context, {
+            silent: false,
+            coalesceTag: `json:${renderedSlideIndex}`,
+          });
+        }, 420);
+      } catch {
+        input.classList.add('edit-drawer__textarea--needs-fix');
+        setJsonStatus('error', 'Syntax error');
+        clearTimeout(jsonAutoSaveTimeout);
+      }
+      return;
+    }
 
-    if (!originalSlide || originalSlide !== renderedSlideRef) return;
+    if (!input.matches('[data-field], [data-root-field]')) return;
 
-    const restoredSlide = restoreBase64FromTokens(editedSlide, originalSlide);
-    updateRenderedSlide(ctx, targetIndex, restoredSlide);
-    ctx.replaceSlideAt(targetIndex);
+    syncQuickEditToJSON(context);
 
-    // Show subtle "Saved ✓" indicator
-    showAutoSaveStatus(ctx);
-  } catch (error) {
-    console.warn('Auto-save failed:', error);
-    ctx.showHudStatus('Not saved yet — fix the JSON below and it will catch up', 'info');
-    setTimeout(() => ctx.hideHudStatus(), 2500);
-  }
-}
+    clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = setTimeout(() => {
+      commitJsonTextareaToSlide(context, {
+        silent: false,
+        coalesceTag: `typing:${renderedSlideIndex}:${renderedFrameIndex}`,
+      });
+    }, AUTO_SAVE_DELAY_MS);
+  };
 
-/**
- * @param {object} context
- */
-function showAutoSaveStatus(context) {
-  const ctx = ensureContext(context);
-  ctx.showHudStatus('✓ Saved', 'success');
-  setTimeout(() => ctx.hideHudStatus(), 800);
-}
-
-function getSelectedLayoutValue() {
-  const select = document.getElementById('slide-layout-select-wrapper');
-  if (select) {
-    return select.dataset.value || '';
-  }
-  return '';
-}
-
-// updateLayoutSelectTooltip removed - now handled by custom select component
-
-/**
- * @param {object} context
- */
-function handleLayoutAdd(context) {
-  const layout = getSelectedLayoutValue();
-  const ctx = ensureContext(context);
-  if (!layout) {
-    ctx.showHudStatus('Select a slide type first', 'warning');
-    setTimeout(() => ctx.hideHudStatus(), 1500);
-    return;
-  }
-  addNewSlideWithLayout(ctx, layout);
-}
-
-/**
- * @param {object} ctx
- * @param {string} layout
- */
-function addNewSlideWithLayout(ctx, layout) {
-  const template = ctx.getSlideTemplate(layout);
-  if (!template) {
-    ctx.showHudStatus(`No template for "${layout}" yet`, 'info');
-    setTimeout(() => ctx.hideHudStatus(), 2000);
-    return;
-  }
-
-  const currentIndex = ctx.getCurrentIndex();
-  const newIndex = currentIndex + 1;
-
-  // Create new slide from template
-  const newSlide = JSON.parse(JSON.stringify(template));
-
-  ctx.insertSlideAt(newIndex, newSlide, { activate: true });
-
-  const label = getLayoutMeta(layout)?.label || layout;
-  ctx.showHudStatus(`✓ New ${label} slide added`, 'success');
-  setTimeout(() => ctx.hideHudStatus(), 1600);
+  addTrackedListener(content, 'input', handleInput);
 }
 
 const PRESERVED_FIELDS = [
@@ -575,6 +536,7 @@ const PRESERVED_FIELDS = [
   'speaker_notes',
   'cta',
   'description',
+  'caption',
   'code',
   'chart',
   'table',
@@ -582,260 +544,311 @@ const PRESERVED_FIELDS = [
   'embed',
 ];
 
-/**
- * @param {object} template
- * @param {object} currentSlide
- */
-function mergeSlideWithTemplate(template, currentSlide) {
-  const merged = JSON.parse(JSON.stringify(template));
+function mergeUnitWithTemplate(template, currentUnit) {
+  const merged = deepClone(template);
   const targetType = merged.type || 'standard';
 
-  // Preserve matching fields that exist on currentSlide and are non-empty
   PRESERVED_FIELDS.forEach((key) => {
-    const val = currentSlide[key];
+    const val = currentUnit[key];
     const hasVal = Array.isArray(val) ? val.length > 0 : (val !== undefined && val !== null && val !== '');
     if (hasVal && Object.prototype.hasOwnProperty.call(merged, key)) {
-      merged[key] = JSON.parse(JSON.stringify(val));
+      merged[key] = deepClone(val);
     }
   });
 
-  // Cross-map primary heading across title / quote / standard-family slides
-  const existingHeading = currentSlide.headline || currentSlide.title || currentSlide.quote;
+  const existingHeading = currentUnit.headline || currentUnit.title || currentUnit.quote;
   if (existingHeading) {
-    if (targetType === 'title' && !currentSlide.title) {
-      merged.title = existingHeading;
-    } else if (targetType === 'quote' && !currentSlide.quote) {
-      merged.quote = existingHeading;
-    } else if (Object.prototype.hasOwnProperty.call(merged, 'headline') && !currentSlide.headline) {
-      merged.headline = existingHeading;
-    }
+    if (targetType === 'title' && !currentUnit.title) merged.title = existingHeading;
+    else if (targetType === 'quote' && !currentUnit.quote) merged.quote = existingHeading;
+    else if (Object.prototype.hasOwnProperty.call(merged, 'headline') && !currentUnit.headline) merged.headline = existingHeading;
   }
 
-  // Cross-map subtitle <-> attribution
-  const existingSub = currentSlide.subtitle || currentSlide.attribution;
+  const existingSub = currentUnit.subtitle || currentUnit.attribution;
   if (existingSub) {
-    if (targetType === 'quote' && !currentSlide.attribution) {
-      merged.attribution = existingSub;
-    } else if (Object.prototype.hasOwnProperty.call(merged, 'subtitle') && !currentSlide.subtitle) {
-      merged.subtitle = existingSub;
-    }
+    if (targetType === 'quote' && !currentUnit.attribution) merged.attribution = existingSub;
+    else if (Object.prototype.hasOwnProperty.call(merged, 'subtitle') && !currentUnit.subtitle) merged.subtitle = existingSub;
   }
 
-  // Preserve single image if switching between single-image slide types
-  if (currentSlide.image?.src && (targetType === 'standard' || targetType === 'image' || targetType === 'quote')) {
-    merged.image = JSON.parse(JSON.stringify(currentSlide.image));
+  if (currentUnit.image?.src && (targetType === 'standard' || targetType === 'image' || targetType === 'quote' || targetType === 'graph')) {
+    merged.image = deepClone(currentUnit.image);
   }
 
-  // Always preserve notes and badge/eyebrow if present
-  if (currentSlide.notes) merged.notes = currentSlide.notes;
-  if (currentSlide.speaker_notes) merged.speaker_notes = currentSlide.speaker_notes;
-  if (currentSlide.badge && targetType !== 'title') merged.badge = currentSlide.badge;
+  if (currentUnit.notes) merged.notes = currentUnit.notes;
+  if (currentUnit.speaker_notes) merged.speaker_notes = currentUnit.speaker_notes;
+  if (currentUnit.badge && targetType !== 'title') merged.badge = currentUnit.badge;
 
   return merged;
 }
 
-/**
- * @param {object} context
- */
-export async function handleDownloadPdf(context) {
-  const ctx = ensureContext(context);
-  const downloadBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('download-pdf-btn'));
-  const deckPdfBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('deck-pdf-btn'));
-  const deckNameInput = document.getElementById('deck-name-text') || document.getElementById('deck-name');
-  const deckName = (deckNameInput?.value || deckNameInput?.textContent || 'slideomatic').trim();
-
-  try {
-    if (downloadBtn) downloadBtn.disabled = true;
-    if (deckPdfBtn) deckPdfBtn.disabled = true;
-    ctx.showHudStatus('Rendering PDF…', 'info');
-    const result = await exportDeckToPdf(deckName);
-    if (result?.failedSlides?.length) {
-      ctx.showHudStatus(
-        `PDF ready — ${result.rendered}/${result.total} slides (skipped ${result.failedSlides.join(', ')})`,
-        'warning'
-      );
-    } else {
-      ctx.showHudStatus('✓ PDF ready', 'success');
-    }
-  } catch (error) {
-    console.error('PDF export failed:', error);
-    ctx.showHudStatus('PDF export hiccup. Give it another go', 'error');
-  } finally {
-    if (downloadBtn) downloadBtn.disabled = false;
-    if (deckPdfBtn) deckPdfBtn.disabled = false;
+function applyLayoutToCurrentUnit(ctx, layout, variant = null) {
+  const template = ctx.getSlideTemplate(layout);
+  if (!template) {
+    ctx.showHudStatus(`No template for "${layout}" yet`, 'info');
     setTimeout(() => ctx.hideHudStatus(), 2000);
+    return;
+  }
+
+  commitCurrentDrawerEdits(ctx);
+
+  const slides = ctx.getSlides();
+  const idx = ctx.getCurrentIndex();
+  const currentSlide = slides[idx];
+  if (!currentSlide) return;
+
+  const activeUnit = getFrameAt(currentSlide, renderedFrameIndex);
+  const mergedUnit = mergeUnitWithTemplate(template, activeUnit);
+
+  if (layout === 'standard' && variant) {
+    mergedUnit.layout = variant;
+    delete mergedUnit.variant;
+  } else if ((layout === 'split' || layout === 'quote') && variant) {
+    mergedUnit.variant = variant;
+    delete mergedUnit.layout;
+  } else {
+    delete mergedUnit.layout;
+    if (layout !== 'split' && layout !== 'quote') delete mergedUnit.variant;
+  }
+
+  pushUndoSnapshot();
+  const nextSlide = updateFrameInSlide(currentSlide, renderedFrameIndex, mergedUnit);
+  updateRenderedSlide(ctx, idx, nextSlide);
+  ctx.replaceSlideAt(idx, { focus: false, frameIndex: renderedFrameIndex });
+  renderEditForm(ctx);
+
+  const label = getLayoutMeta(layout)?.label || layout;
+  ctx.showHudStatus(`Switched to ${label}`, 'success');
+  setTimeout(() => ctx.hideHudStatus(), 1400);
+}
+
+function applyVariantToCurrentUnit(ctx, variant) {
+  commitCurrentDrawerEdits(ctx);
+  const slides = ctx.getSlides();
+  const idx = ctx.getCurrentIndex();
+  const currentSlide = slides[idx];
+  if (!currentSlide) return;
+
+  const updatedUnit = deepClone(getFrameAt(currentSlide, renderedFrameIndex));
+  const type = updatedUnit.type || 'standard';
+  if (type === 'standard') {
+    if (!variant || variant === 'default') delete updatedUnit.layout;
+    else updatedUnit.layout = variant;
+  } else if (type === 'split' || type === 'quote') {
+    if (!variant || variant === 'default' || variant === 'simple') delete updatedUnit.variant;
+    else updatedUnit.variant = variant;
+  }
+
+  pushUndoSnapshot();
+  const nextSlide = updateFrameInSlide(currentSlide, renderedFrameIndex, updatedUnit);
+  updateRenderedSlide(ctx, idx, nextSlide);
+  ctx.replaceSlideAt(idx, { focus: false, frameIndex: renderedFrameIndex });
+  renderEditForm(ctx);
+  ctx.showHudStatus('Layout updated', 'success');
+  setTimeout(() => ctx.hideHudStatus(), 1200);
+}
+
+function handleFrameAction(ctx, action) {
+  commitCurrentDrawerEdits(ctx);
+  const slides = ctx.getSlides();
+  const idx = ctx.getCurrentIndex();
+  const currentSlide = slides[idx];
+  if (!currentSlide) return;
+
+  let nextSlide = currentSlide;
+  let nextFrame = renderedFrameIndex;
+  let toastMsg = '';
+
+  if (action === 'duplicate') {
+    const res = duplicateFrameStep(currentSlide, renderedFrameIndex);
+    nextSlide = res.slide;
+    nextFrame = res.nextFrameIndex;
+    toastMsg = `Added step frame ${nextFrame + 1}`;
+  } else if (action === 'add-blank') {
+    const res = addFrameToSlide(
+      currentSlide,
+      {
+        type: 'standard',
+        headline: 'Next frame',
+        body: ['Add the next step, visual, or idea here.'],
+      },
+      renderedFrameIndex
+    );
+    nextSlide = res.slide;
+    nextFrame = res.nextFrameIndex;
+    toastMsg = `Added frame ${nextFrame + 1}`;
+  } else if (action === 'move-up') {
+    const res = moveFrameInSlide(currentSlide, renderedFrameIndex, -1);
+    if (!res.moved) return;
+    nextSlide = res.slide;
+    nextFrame = res.nextFrameIndex;
+    toastMsg = `Moved to frame ${nextFrame + 1}`;
+  } else if (action === 'move-down') {
+    const res = moveFrameInSlide(currentSlide, renderedFrameIndex, 1);
+    if (!res.moved) return;
+    nextSlide = res.slide;
+    nextFrame = res.nextFrameIndex;
+    toastMsg = `Moved to frame ${nextFrame + 1}`;
+  } else if (action === 'remove') {
+    const res = removeFrameFromSlide(currentSlide, renderedFrameIndex);
+    nextSlide = res.slide;
+    nextFrame = res.nextFrameIndex;
+    toastMsg = isMultiFrame(nextSlide) ? 'Frame removed' : 'Returned to single frame';
+  } else {
+    return;
+  }
+
+  pushUndoSnapshot();
+  updateRenderedSlide(ctx, idx, nextSlide);
+  renderedFrameIndex = nextFrame;
+  ctx.replaceSlideAt(idx, { focus: false, frameIndex: nextFrame });
+  renderEditForm(ctx);
+  if (toastMsg) {
+    ctx.showHudStatus(toastMsg, 'success');
+    setTimeout(() => ctx.hideHudStatus(), 1500);
   }
 }
 
-/**
- * @param {object} context
- * @param {number} imageIndex
- */
+export async function handleDownloadPdf(context) {
+  const ctx = ensureContext(context);
+  const deckPdfBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('deck-pdf-btn'));
+  const titleInput = /** @type {HTMLInputElement|null} */ (document.getElementById('deck-title-input'));
+  const deckName = (titleInput?.value || deriveDeckName(ctx.getSlides()) || 'slideomatic').trim();
+
+  try {
+    if (deckPdfBtn) deckPdfBtn.disabled = true;
+    ctx.showHudStatus('Rendering PDF…', 'processing');
+    const result = await exportDeckToPdf(deckName);
+    if (result?.failedSlides?.length) {
+      ctx.showHudStatus(
+        `PDF ready — ${result.rendered}/${result.total} pages (skipped ${result.failedSlides.join(', ')})`,
+        'warning'
+      );
+    } else {
+      ctx.showHudStatus(`PDF ready (${result?.rendered || 0} pages)`, 'success');
+    }
+  } catch (error) {
+    console.error('PDF export failed:', error);
+    ctx.showHudStatus('PDF export hiccup — try again', 'error');
+  } finally {
+    if (deckPdfBtn) deckPdfBtn.disabled = false;
+    setTimeout(() => ctx.hideHudStatus(), 2400);
+  }
+}
+
+function mutateActiveUnit(ctx, mutator, toastText = '') {
+  commitCurrentDrawerEdits(ctx);
+  const slides = ctx.getSlides();
+  const idx = ctx.getCurrentIndex();
+  const currentSlide = slides[idx];
+  if (!currentSlide) return;
+
+  const activeUnit = getFrameAt(currentSlide, renderedFrameIndex);
+  const nextUnit = mutator(activeUnit);
+  if (!nextUnit) return;
+
+  pushUndoSnapshot();
+  const nextSlide = updateFrameInSlide(currentSlide, renderedFrameIndex, nextUnit);
+  updateRenderedSlide(ctx, idx, nextSlide);
+  ctx.replaceSlideAt(idx, { focus: false, frameIndex: renderedFrameIndex });
+  renderEditForm(ctx);
+  if (toastText) {
+    ctx.showHudStatus(toastText, 'success');
+    setTimeout(() => ctx.hideHudStatus(), 1500);
+  }
+}
+
 function handleImageRemove(context, imageIndex) {
-  const ctx = ensureContext(context);
-  const slides = ctx.getSlides();
-  const currentIndex = ctx.getCurrentIndex();
-  const currentSlide = slides[currentIndex];
-  if (!currentSlide) return;
-
-  const updatedSlide = removeImageByIndex(imageIndex, currentSlide);
-  updateRenderedSlide(ctx, currentIndex, updatedSlide);
-  ctx.replaceSlideAt(currentIndex);
-  renderEditForm(ctx);
-  ctx.showHudStatus('✓ Image removed', 'success');
-  setTimeout(() => ctx.hideHudStatus(), 1600);
-  debug('Image removed from slide');
+  mutateActiveUnit(ensureContext(context), (unit) => removeImageByIndex(imageIndex, unit), 'Image removed');
 }
 
-/**
- * @param {object} context
- * @param {number} fromIndex
- * @param {number} toIndex
- */
 function handleImageReorder(context, fromIndex, toIndex) {
-  const ctx = ensureContext(context);
-  const slides = ctx.getSlides();
-  const currentIndex = ctx.getCurrentIndex();
-  const currentSlide = slides[currentIndex];
-  if (!currentSlide) return;
-
-  const updatedSlide = reorderSlideImages(fromIndex, toIndex, currentSlide);
-  updateRenderedSlide(ctx, currentIndex, updatedSlide);
-  renderEditForm(ctx);
-  ctx.showHudStatus('✓ Images reordered', 'success');
-  setTimeout(() => ctx.hideHudStatus(), 1600);
+  mutateActiveUnit(ensureContext(context), (unit) => reorderSlideImages(fromIndex, toIndex, unit), 'Images reordered');
 }
 
-/**
- * @param {object} context
- * @param {number} imageIndex
- * @param {string} altText
- */
+function handleImageFitToggle(context, imageIndex) {
+  mutateActiveUnit(ensureContext(context), (unit) => toggleImageFitByIndex(imageIndex, unit), 'Image fit updated');
+}
+
 function handleImageAltUpdate(context, imageIndex, altText) {
   const ctx = ensureContext(context);
-  const slides = ctx.getSlides();
-  const currentIndex = ctx.getCurrentIndex();
-  const currentSlide = slides[currentIndex];
-  if (!currentSlide) return;
+  clearTimeout(altSaveTimeout);
+  altSaveTimeout = setTimeout(() => {
+    const slides = ctx.getSlides();
+    const idx = ctx.getCurrentIndex();
+    const currentSlide = slides[idx];
+    if (!currentSlide) return;
 
-  const updatedSlide = updateImageAltText(imageIndex, altText, currentSlide);
-  updateRenderedSlide(ctx, currentIndex, updatedSlide);
-  ctx.replaceSlideAt(currentIndex);
+    const activeUnit = getFrameAt(currentSlide, renderedFrameIndex);
+    const nextUnit = updateImageAltText(imageIndex, altText, activeUnit);
+    const nextSlide = updateFrameInSlide(currentSlide, renderedFrameIndex, nextUnit);
+    updateRenderedSlide(ctx, idx, nextSlide);
+
+    // Sync JSON textarea without re-rendering form or stealing focus
+    const textarea = document.getElementById('slide-json-editor');
+    if (textarea instanceof HTMLTextAreaElement) {
+      textarea.value = JSON.stringify(prepareSlideForEditing(nextSlide), null, 2);
+    }
+    ctx.replaceSlideAt(idx, { focus: false, frameIndex: renderedFrameIndex });
+  }, 260);
 }
 
-/**
- * @param {object} context
- * @param {File} file
- * @param {number|null} [replaceIndex]
- */
 export async function handleImageFile(context, file, replaceIndex = null) {
   if (!file || !file.type.startsWith('image/')) return;
   const ctx = ensureContext(context);
 
   try {
-    const { file: compressed, format } = await compressImageForEdit(file);
-    const dataUrl = await fileToBase64(compressed);
-
-    const imageData = {
-      src: dataUrl,
-      alt: file.name.replace(/\.[^/.]+$/, ''),
-      originalFilename: file.name,
-      compressedSize: compressed.size,
-      format,
-    };
+    ctx.showHudStatus('Optimizing image…', 'processing');
+    const { imageData, sizeLabel } = await processImageFile(file, { tryUpload: true });
 
     const slides = ctx.getSlides();
-    const currentIndex = ctx.getCurrentIndex();
-    const currentSlide = slides[currentIndex];
+    const idx = ctx.getCurrentIndex();
+    const currentSlide = slides[idx];
     if (!currentSlide) return;
 
+    const frameIdx = getActiveFrameIndex(ctx, currentSlide);
+    pushUndoSnapshot();
+
     if (typeof replaceIndex === 'number' && replaceIndex >= 0) {
-      updateSlideImageByIndex(currentIndex, replaceIndex, imageData);
-      if (currentIndex === renderedSlideIndex) {
-        renderedSlideRef = ctx.getSlides()[currentIndex] || null;
+      updateSlideImageByIndex(idx, replaceIndex, imageData, frameIdx);
+      if (idx === renderedSlideIndex) {
+        renderedSlideRef = ctx.getSlides()[idx] || null;
       }
     } else {
-      const updatedSlide = addImageToSlide(currentSlide, imageData);
-      updateRenderedSlide(ctx, currentIndex, updatedSlide);
+      const activeUnit = getFrameAt(currentSlide, frameIdx);
+      const nextUnit = addImageToSlide(activeUnit, imageData);
+      const nextSlide = updateFrameInSlide(currentSlide, frameIdx, nextUnit);
+      updateRenderedSlide(ctx, idx, nextSlide);
     }
-    ctx.replaceSlideAt(currentIndex);
+
+    ctx.replaceSlideAt(idx, { focus: false, frameIndex: frameIdx });
     if (document.getElementById('edit-drawer')?.classList.contains('is-open')) {
       renderEditForm(ctx);
     }
 
-    ctx.showHudStatus('✓ Image added', 'success');
-    setTimeout(() => ctx.hideHudStatus(), 2000);
+    ctx.showHudStatus(`Image added (${sizeLabel})`, 'success');
+    setTimeout(() => ctx.hideHudStatus(), 1800);
   } catch (error) {
     console.warn('Image upload failed:', error);
-    ctx.showHudStatus('Image failed to load. Try another', 'error');
-    setTimeout(() => ctx.hideHudStatus(), 2000);
+    ctx.showHudStatus(error?.message || 'Image failed to load. Try another', 'error');
+    setTimeout(() => ctx.hideHudStatus(), 2800);
   }
 }
-
-// Helper functions for image compression (simplified versions)
-/**
- * @param {File} file
- */
-async function compressImageForEdit(file) {
-  const MAX_SIZE = CONFIG.IMAGE.MAX_BYTES;
-  const TARGET_SIZE = CONFIG.IMAGE.TARGET_BYTES;
-
-  // @ts-ignore - Global from script tag
-  if (typeof imageCompression === 'undefined') {
-    if (file.size > MAX_SIZE) {
-      throw new Error('Image too large. Please use a smaller image (<500KB).');
-    }
-    return { file, format: file.type || 'image/png' };
-  }
-
-  if (file.size <= TARGET_SIZE) {
-    return { file, format: file.type || 'image/png' };
-  }
-
-  try {
-    // @ts-ignore - Global from script tag
-    const compressed = await imageCompression(file, {
-      maxWidthOrHeight: 1920,
-      maxSizeMB: TARGET_SIZE / (1024 * 1024),
-      useWebWorker: true,
-      fileType: 'image/webp'
-    });
-
-    if (compressed.size > MAX_SIZE) {
-      throw new Error('Could not compress image below 500KB. Try a smaller source.');
-    }
-
-    return { file: compressed, format: 'image/webp' };
-  } catch (error) {
-    throw new Error(`Compression failed: ${error.message}`);
-  }
-}
-
-// handleJsonToggle removed - now handled by accordion component
 
 function setupTextareaExpansion() {
-  const textareas = document.querySelectorAll('.edit-drawer__textarea');
-  textareas.forEach(textarea => {
+  const textareas = document.querySelectorAll('#edit-drawer-content .edit-drawer__textarea');
+  textareas.forEach((textarea) => {
     if (!(textarea instanceof HTMLTextAreaElement)) return;
+    if (textarea.id === 'slide-json-editor') return;
 
     const adjustHeight = () => {
       textarea.style.height = 'auto';
-      textarea.style.height = textarea.scrollHeight + 'px';
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 360)}px`;
     };
 
-    // Initial adjustment if it has content and is visible
     if (textarea.value && textarea.offsetParent !== null) {
-      // We might need a slight delay for layout to settle if it was just inserted
       requestAnimationFrame(adjustHeight);
     }
-
     addTrackedListener(textarea, 'input', adjustHeight);
     addTrackedListener(textarea, 'focus', adjustHeight);
-    
-    // Contract on blur
-    addTrackedListener(textarea, 'blur', () => {
-       textarea.style.height = ''; 
-    });
   });
 }
 
@@ -857,7 +870,7 @@ async function handleDrawerDictation(button, context) {
     const session = drawerDictationSession;
     drawerDictationSession = null;
     setDrawerDictationButton(button, 'processing');
-    ctx.showHudStatus('Cleaning transcript...', 'info');
+    ctx.showHudStatus('Cleaning transcript…', 'processing');
     session.stop();
     return;
   }
@@ -873,16 +886,10 @@ async function handleDrawerDictation(button, context) {
     token,
   };
   setDrawerDictationButton(button, 'recording');
-  ctx.showHudStatus('Recording text. Tap Mic again to stop.', 'info');
+  ctx.showHudStatus('Recording — tap Stop when finished', 'info');
 
   try {
-    // No key gate: the Gemini proxy falls back to the shared server key, so
-    // dictation works out of the box just like deck/slide generation.
-    const {
-      startSpeechCapture,
-      transcribeSpeechToText,
-    } = await import('./voice-modes.js');
-
+    const { startSpeechCapture, transcribeSpeechToText } = await import('./voice-modes.js');
     if (token.cancelled) return;
 
     const recorder = await startSpeechCapture({
@@ -890,7 +897,7 @@ async function handleDrawerDictation(button, context) {
         if (token.cancelled) return;
         try {
           setDrawerDictationButton(button, 'processing');
-          ctx.showHudStatus('Cleaning transcript...', 'info');
+          ctx.showHudStatus('Cleaning transcript…', 'processing');
           const transcript = await transcribeSpeechToText(audioBlob);
           appendTextToTextarea(target, transcript);
           ctx.showHudStatus('Transcript added', 'success');
@@ -937,7 +944,11 @@ function stopDrawerDictation() {
 function setDrawerDictationButton(button, state) {
   button.classList.toggle('is-recording', state === 'recording');
   button.disabled = state === 'processing';
-  button.textContent = state === 'recording' ? 'Stop' : state === 'processing' ? 'Wait' : 'Mic';
+  button.innerHTML = state === 'recording'
+    ? '<span>Stop</span>'
+    : state === 'processing'
+      ? '<span>Wait</span>'
+      : `${iconSvg('mic', { size: 13 })}<span>Mic</span>`;
   button.setAttribute('aria-label', state === 'recording' ? 'Stop dictation' : 'Dictate text');
 }
 
@@ -948,21 +959,207 @@ function appendTextToTextarea(textarea, text) {
   textarea.value = current ? `${current}\n${clean}` : clean;
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
   textarea.style.height = 'auto';
-  textarea.style.height = `${textarea.scrollHeight}px`;
+  textarea.style.height = `${Math.min(textarea.scrollHeight, 360)}px`;
 }
 
 /**
- * @param {object} context
+ * Mounts Theme selector + Shuffle + Save into `#deck-theme-slot` inside the Deck tab.
  */
+export function renderDeckThemeControls(context) {
+  const ctx = ensureContext(context);
+  const slot = document.getElementById('deck-theme-slot');
+  if (!slot) return;
+
+  activeThemeListeners.forEach(({ element, event, handler, options }) => {
+    element?.removeEventListener(event, handler, options);
+  });
+  activeThemeListeners = [];
+
+  const track = (el, event, handler, options) => {
+    if (!el) return;
+    el.addEventListener(event, handler, options);
+    activeThemeListeners.push({ element: el, event, handler, options });
+  };
+
+  slot.innerHTML = buildThemeControlsHtml();
+  setupCustomSelect(slot, { addTrackedListener: track });
+
+  const themeSelect = document.getElementById('edit-theme-select');
+  if (themeSelect) {
+    track(themeSelect, 'customSelectChange', async (e) => {
+      const themePath = e.detail.value;
+      try {
+        if (themePath.startsWith('saved:')) {
+          const savedName = themePath.replace('saved:', '');
+          const library = loadThemeLibrary();
+          const entry = library.find((item) => item.name === savedName);
+          if (entry) {
+            const normalizedTheme = applyTheme(entry.theme);
+            setCurrentTheme(normalizedTheme, { source: themePath });
+          }
+        } else {
+          const fetchPath = themePath.startsWith('/') ? themePath : `/${themePath}`;
+          const response = await fetch(fetchPath, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`Failed to load theme: ${response.status}`);
+          const theme = await response.json();
+          const normalizedTheme = applyTheme(theme);
+          setCurrentTheme(normalizedTheme, { source: themePath });
+        }
+        syncThemeSelectUI();
+        persistSlides({ silent: true });
+        ctx.showHudStatus('Theme applied', 'success');
+        setTimeout(() => ctx.hideHudStatus(), 1400);
+      } catch (error) {
+        console.error('Failed to apply theme:', error);
+        ctx.showHudStatus('Could not load that theme', 'error');
+        setTimeout(() => ctx.hideHudStatus(), 2000);
+      }
+    });
+  }
+
+  track(document.getElementById('theme-random-btn-inline'), 'click', () => randomizeTheme());
+
+  track(document.getElementById('theme-save-btn-inline'), 'click', () => {
+    try {
+      const theme = getCurrentTheme();
+      const name = window.prompt('Name this theme:', '');
+      if (!name || !name.trim()) return;
+      const trimmedName = name.trim();
+      const saved = saveThemeToLibrary(trimmedName, theme);
+      if (!saved) {
+        ctx.showHudStatus('Could not save theme (storage full)', 'error');
+        setTimeout(() => ctx.hideHudStatus(), 2400);
+        return;
+      }
+      setCurrentTheme(theme, { source: `saved:${trimmedName}` });
+      populateThemeDropdown();
+      renderDeckThemeControls(ctx);
+      persistSlides({ silent: true });
+      ctx.showHudStatus('Theme saved', 'success');
+      setTimeout(() => ctx.hideHudStatus(), 1500);
+    } catch (error) {
+      console.error('Failed to save theme:', error);
+    }
+  });
+}
+
+/**
+ * Visual `+ Add Slide` popover anchored inside the Edit Drawer.
+ */
+export function toggleAddSlidePopover(context) {
+  const ctx = ensureContext(context);
+  if (addPopoverEl && addPopoverEl.classList.contains('is-open')) {
+    closeAddSlidePopover();
+    return;
+  }
+
+  const drawer = document.getElementById('edit-drawer');
+  if (!drawer) return;
+
+  if (!addPopoverEl) {
+    addPopoverEl = document.createElement('div');
+    addPopoverEl.id = 'add-slide-popover';
+    addPopoverEl.className = 'add-slide-popover';
+    addPopoverEl.setAttribute('role', 'dialog');
+    addPopoverEl.setAttribute('aria-label', 'Add a slide');
+    drawer.appendChild(addPopoverEl);
+  }
+
+  addPopoverEl.innerHTML = buildAddSlidePopoverHtml();
+  addPopoverEl.classList.add('is-open');
+
+  const draftInput = /** @type {HTMLInputElement|null} */ (addPopoverEl.querySelector('#popover-draft-input'));
+  const draftBtn = /** @type {HTMLButtonElement|null} */ (addPopoverEl.querySelector('#popover-draft-btn'));
+
+  const runQuickDraft = async () => {
+    const prompt = draftInput?.value.trim() || '';
+    if (!prompt) {
+      draftInput?.focus();
+      return;
+    }
+    if (draftBtn) {
+      draftBtn.disabled = true;
+      draftBtn.textContent = 'Drafting…';
+    }
+    try {
+      const { generateSlideFromPrompt } = await import('./voice-modes.js');
+      await generateSlideFromPrompt(prompt, { insert: true });
+      closeAddSlidePopover();
+    } catch {
+      // Toast already surfaced by generateSlideFromPrompt
+    } finally {
+      if (draftBtn) {
+        draftBtn.disabled = false;
+        draftBtn.innerHTML = `${iconSvg('sparkles', { size: 14 })} Draft`;
+      }
+    }
+  };
+
+  draftBtn?.addEventListener('click', runQuickDraft);
+  draftInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runQuickDraft();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAddSlidePopover();
+    }
+  });
+
+  addPopoverEl.querySelectorAll('[data-add-layout]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const layout = btn.getAttribute('data-add-layout');
+      if (!layout) return;
+      const template = ctx.getSlideTemplate(layout);
+      if (!template) return;
+      const newIndex = ctx.getCurrentIndex() + 1;
+      ctx.insertSlideAt(newIndex, template, { activate: true });
+      closeAddSlidePopover();
+      const label = getLayoutMeta(layout)?.label || layout;
+      ctx.showHudStatus(`Added ${label} slide`, 'success');
+      setTimeout(() => ctx.hideHudStatus(), 1500);
+    });
+  });
+
+  const onOutside = (event) => {
+    const addBtn = document.getElementById('edit-nav-add');
+    if (addPopoverEl?.contains(event.target) || addBtn?.contains(event.target)) return;
+    closeAddSlidePopover();
+  };
+  const onEsc = (event) => {
+    if (event.key === 'Escape' && addPopoverEl?.classList.contains('is-open')) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAddSlidePopover();
+    }
+  };
+  addPopoverEl._cleanup = () => {
+    document.removeEventListener('mousedown', onOutside, true);
+    document.removeEventListener('keydown', onEsc, true);
+  };
+  setTimeout(() => {
+    document.addEventListener('mousedown', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
+  }, 0);
+
+  requestAnimationFrame(() => draftInput?.focus({ preventScroll: true }));
+}
+
+export function closeAddSlidePopover() {
+  if (!addPopoverEl) return;
+  addPopoverEl._cleanup?.();
+  addPopoverEl._cleanup = null;
+  addPopoverEl.classList.remove('is-open');
+}
+
 export function renderEditForm(context) {
   const ctx = ensureContext(context);
   const content = document.getElementById('edit-drawer-content');
   if (!content) return;
 
-  // Clean up all existing event listeners before re-rendering
   cleanupFormListeners();
 
-  // Preserve open/closed state of existing accordions across re-renders
   const existingAccordions = content.querySelectorAll('.accordion');
   const hadAccordions = existingAccordions.length > 0;
   const openTitles = new Set(
@@ -975,11 +1172,13 @@ export function renderEditForm(context) {
   const currentSlide = slides[currentIndex];
   if (!currentSlide) return;
 
+  const activeFrame = getActiveFrameIndex(ctx, currentSlide);
   renderedSlideIndex = currentIndex;
+  renderedFrameIndex = activeFrame;
   renderedSlideRef = currentSlide;
 
   const displaySlide = prepareSlideForEditing(currentSlide);
-  const mainSections = buildMainSections(currentSlide);
+  const mainSections = buildMainSections(currentSlide, activeFrame);
   const actionsSection = buildActionsSection({ index: currentIndex, total: slides.length });
   const advancedSection = buildAdvancedSection(displaySlide);
 
@@ -998,198 +1197,146 @@ export function renderEditForm(context) {
     });
   }
 
-  // Setup auto-expanding textareas
   setupTextareaExpansion();
   setupDictationButtons(ctx);
-
-  // Setup accordions with whimsical animations
   setupAccordion(content, { allowMultiple: true, addTrackedListener });
-
-  // Setup custom selects
   setupCustomSelect(content, { addTrackedListener });
 
-  // Setup theme picker & buttons inside edit drawer
-  const themeSelect = document.getElementById('edit-theme-select');
-  if (themeSelect) {
-    addTrackedListener(themeSelect, 'customSelectChange', async (e) => {
-      const themePath = e.detail.value;
-      try {
-        if (themePath.startsWith('saved:')) {
-          const savedName = themePath.replace('saved:', '');
-          const library = loadThemeLibrary();
-          const entry = library.find((item) => item.name === savedName);
-          if (entry) {
-            const normalizedTheme = applyTheme(entry.theme);
-            setCurrentTheme(normalizedTheme, { source: themePath });
-          }
-        } else {
-          const response = await fetch(themePath, { cache: 'no-store' });
-          if (!response.ok) throw new Error(`Failed to load theme: ${response.status}`);
-          const theme = await response.json();
-          const normalizedTheme = applyTheme(theme);
-          setCurrentTheme(normalizedTheme, { source: themePath });
-        }
-        syncThemeSelectUI();
-        persistSlides({ silent: true });
-        ctx.showHudStatus('✓ Theme applied', 'success');
-        setTimeout(() => ctx.hideHudStatus(), 1600);
-      } catch (error) {
-        console.error('Failed to apply theme:', error);
-        ctx.showHudStatus('Could not load that theme', 'error');
-        setTimeout(() => ctx.hideHudStatus(), 2000);
-      }
-    });
-  }
+  // Also ensure Deck tab theme slot stays synced
+  renderDeckThemeControls(ctx);
 
-  addTrackedListener(
-    document.getElementById('theme-random-btn-inline'),
-    'click',
-    () => randomizeTheme()
-  );
+  // Slide actions
+  addTrackedListener(document.getElementById('move-slide-earlier-btn'), 'click', () => moveCurrentSlide(ctx, -1));
+  addTrackedListener(document.getElementById('move-slide-later-btn'), 'click', () => moveCurrentSlide(ctx, 1));
+  addTrackedListener(document.getElementById('duplicate-slide-btn'), 'click', () => duplicateCurrentSlide(ctx));
+  addTrackedListener(document.getElementById('delete-slide-btn'), 'click', () => deleteCurrentSlide(ctx));
 
-  addTrackedListener(
-    document.getElementById('theme-save-btn-inline'),
-    'click',
-    () => {
-      try {
-        const theme = getCurrentTheme();
-        const name = window.prompt('Name this theme:', '');
-        if (!name || !name.trim()) return;
-        const trimmedName = name.trim();
-        const saved = saveThemeToLibrary(trimmedName, theme);
-        if (!saved) {
-          ctx.showHudStatus('Could not save theme (storage full)', 'error');
-          setTimeout(() => ctx.hideHudStatus(), 2400);
-          return;
-        }
-        setCurrentTheme(theme, { source: `saved:${trimmedName}` });
-        populateThemeDropdown();
-        syncThemeSelectUI();
-        persistSlides({ silent: true });
-        renderEditForm(ctx);
-        ctx.showHudStatus('✓ Theme saved', 'success');
-        setTimeout(() => ctx.hideHudStatus(), 1600);
-      } catch (error) {
-        console.error('Failed to save theme:', error);
-      }
-    }
-  );
-
-
-  // Register all button click handlers with cleanup tracking
-  addTrackedListener(
-    document.getElementById('move-slide-earlier-btn'),
-    'click',
-    () => moveCurrentSlide(ctx, -1)
-  );
-
-  addTrackedListener(
-    document.getElementById('move-slide-later-btn'),
-    'click',
-    () => moveCurrentSlide(ctx, 1)
-  );
-
-  addTrackedListener(
-    document.getElementById('duplicate-slide-btn'),
-    'click',
-    () => duplicateCurrentSlide(ctx)
-  );
-
-  addTrackedListener(
-    document.getElementById('delete-slide-btn'),
-    'click',
-    () => deleteCurrentSlide(ctx)
-  );
-
-  addTrackedListener(
-    document.getElementById('download-deck-btn'),
-    'click',
-    () => ctx.downloadDeck()
-  );
-
-  addTrackedListener(
-    document.getElementById('download-pdf-btn'),
-    'click',
-    () => handleDownloadPdf(ctx)
-  );
-
-  // Instant Slide Type switching (no "Update Slide" button needed)
-  const layoutSelect = document.getElementById('slide-layout-select-wrapper');
-  if (layoutSelect) {
-    addTrackedListener(layoutSelect, 'customSelectChange', (e) => {
-      const nextType = e.detail?.value;
-      if (nextType) {
-        applyLayoutToCurrentSlide(ctx, nextType, null);
-      }
-    });
-  }
-
-  // Instant Layout Variant switching
+  // Layout variant selectors
   ['standard-layout-select-wrapper', 'split-layout-select-wrapper', 'quote-layout-select-wrapper'].forEach((id) => {
     const variantSelect = document.getElementById(id);
     if (variantSelect) {
       addTrackedListener(variantSelect, 'customSelectChange', (e) => {
-        applyVariantToCurrentSlide(ctx, e.detail?.value);
+        applyVariantToCurrentUnit(ctx, e.detail?.value);
       });
     }
   });
 
-  addTrackedListener(
-    document.getElementById('layout-add-btn'),
-    'click',
-    () => handleLayoutAdd(ctx)
-  );
+  // Add Pillar card
+  addTrackedListener(document.getElementById('add-pillar-btn'), 'click', () => {
+    mutateActiveUnit(ctx, (unit) => {
+      const next = deepClone(unit);
+      if (!Array.isArray(next.pillars)) next.pillars = [];
+      next.pillars.push({ title: `Card ${next.pillars.length + 1}`, copy: ['Supporting detail'] });
+      return next;
+    });
+  });
 
-  // Add / remove pillar cards on Pillars slides
-  addTrackedListener(
-    document.getElementById('add-pillar-btn'),
-    'click',
-    () => {
-      commitCurrentDrawerEdits(ctx);
-      const idx = ctx.getCurrentIndex();
-      const s = JSON.parse(JSON.stringify(ctx.getSlides()[idx] || {}));
-      if (!Array.isArray(s.pillars)) s.pillars = [];
-      s.pillars.push({ title: `Card ${s.pillars.length + 1}`, copy: ['Supporting detail'] });
-      updateRenderedSlide(ctx, idx, s);
-      ctx.replaceSlideAt(idx);
-      renderEditForm(ctx);
-    }
-  );
+  // Add Grid / Gallery item
+  addTrackedListener(document.getElementById('add-item-btn'), 'click', () => {
+    mutateActiveUnit(ctx, (unit) => {
+      const next = deepClone(unit);
+      if (!Array.isArray(next.items)) next.items = [];
+      next.items.push(
+        next.type === 'gallery'
+          ? { image: { src: '', alt: 'Image description' }, label: `Item ${next.items.length + 1}`, copy: '' }
+          : { image: { src: '', alt: 'Image description' }, label: `Item ${next.items.length + 1}` }
+      );
+      return next;
+    });
+  });
 
-  addTrackedListener(content, 'click', (event) => {
+  // Delegated click handler for Frame Bar, Layout tiles, Visual blocks, Pillars/Items removal, Graph gen
+  addTrackedListener(content, 'click', async (event) => {
     const targetEl = event.target instanceof Element ? event.target : null;
     if (!targetEl) return;
+
+    const frameSelectBtn = targetEl.closest('[data-frame-select]');
+    if (frameSelectBtn) {
+      event.preventDefault();
+      const targetFrame = Number.parseInt(frameSelectBtn.getAttribute('data-frame-select') || '0', 10);
+      if (!Number.isNaN(targetFrame)) {
+        commitCurrentDrawerEdits(ctx);
+        if (typeof ctx.setActiveFrame === 'function') {
+          ctx.setActiveFrame(targetFrame, { scroll: true });
+        } else {
+          renderedFrameIndex = targetFrame;
+          renderEditForm(ctx);
+        }
+      }
+      return;
+    }
+
+    const frameActionBtn = targetEl.closest('[data-frame-action]');
+    if (frameActionBtn && !frameActionBtn.disabled) {
+      event.preventDefault();
+      handleFrameAction(ctx, frameActionBtn.getAttribute('data-frame-action'));
+      return;
+    }
+
+    const layoutTileBtn = targetEl.closest('[data-layout-type]');
+    if (layoutTileBtn) {
+      event.preventDefault();
+      const nextType = layoutTileBtn.getAttribute('data-layout-type');
+      if (nextType) {
+        applyLayoutToCurrentUnit(ctx, nextType, null);
+      }
+      return;
+    }
+
+    const graphBtn = targetEl.closest('[data-generate-graph]');
+    if (graphBtn instanceof HTMLButtonElement) {
+      event.preventDefault();
+      commitCurrentDrawerEdits(ctx);
+      const slideIdx = ctx.getCurrentIndex();
+      const slideObj = ctx.getSlides()[slideIdx];
+      if (!slideObj) return;
+      const activeUnit = getFrameAt(slideObj, renderedFrameIndex);
+      graphBtn.disabled = true;
+      ctx.showHudStatus('Rendering chart plate…', 'processing');
+      try {
+        const chartImage = await generateGraphVisualization(activeUnit);
+        mutateActiveUnit(ctx, (unit) => {
+          const next = deepClone(unit);
+          next.image = chartImage;
+          delete next.imageData;
+          return next;
+        }, 'Chart plate ready');
+      } catch (err) {
+        ctx.showHudStatus(err?.message || 'Could not generate chart', 'error');
+        setTimeout(() => ctx.hideHudStatus(), 2800);
+        graphBtn.disabled = false;
+      }
+      return;
+    }
 
     const addBlockBtn = targetEl.closest('[data-add-block]');
     if (addBlockBtn) {
       event.preventDefault();
       const kind = addBlockBtn.getAttribute('data-add-block');
-      commitCurrentDrawerEdits(ctx);
-      const idx = ctx.getCurrentIndex();
-      const s = JSON.parse(JSON.stringify(ctx.getSlides()[idx] || {}));
-      if (kind === 'code') {
-        s.code = { title: 'terminal', lang: 'bash', code: 'curl -s https://slideomatic.app/version.json' };
-      } else if (kind === 'chart') {
-        s.chart = {
-          chart: 'bar',
-          title: 'Comparison',
-          items: [
-            { label: 'Before', value: 44 },
-            { label: 'After', value: 7 },
-          ],
-        };
-      } else if (kind === 'table') {
-        s.table = {
-          title: '',
-          headers: ['Column A', 'Column B'],
-          rows: [['First row', 'Detail']],
-        };
-      } else if (kind === 'video') {
-        s.video = { src: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', caption: '' };
-      }
-      updateRenderedSlide(ctx, idx, s);
-      ctx.replaceSlideAt(idx);
-      renderEditForm(ctx);
+      mutateActiveUnit(ctx, (unit) => {
+        const next = deepClone(unit);
+        if (kind === 'code') {
+          next.code = { title: 'terminal', lang: 'bash', code: 'curl -s https://slideomatic.app/version.json' };
+        } else if (kind === 'chart') {
+          next.chart = {
+            chart: 'bar',
+            title: 'Comparison',
+            items: [
+              { label: 'Before', value: 44 },
+              { label: 'After', value: 7 },
+            ],
+          };
+        } else if (kind === 'table') {
+          next.table = {
+            title: '',
+            headers: ['Column A', 'Column B'],
+            rows: [['First row', 'Detail']],
+          };
+        } else if (kind === 'video') {
+          next.video = { src: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', caption: '' };
+        }
+        return next;
+      });
       return;
     }
 
@@ -1197,54 +1344,99 @@ export function renderEditForm(context) {
     if (removeBlockBtn) {
       event.preventDefault();
       const kind = removeBlockBtn.getAttribute('data-remove-block');
-      commitCurrentDrawerEdits(ctx);
-      const idx = ctx.getCurrentIndex();
-      const s = JSON.parse(JSON.stringify(ctx.getSlides()[idx] || {}));
-      if (kind === 'code') {
-        delete s.code;
-        delete s.lang;
-        delete s.codeTitle;
-      } else if (kind === 'chart') {
-        delete s.chart;
-        delete s.chartTitle;
-      } else if (kind === 'table') {
-        delete s.table;
-      } else if (kind === 'video') {
-        delete s.video;
-        delete s.embed;
-      }
-      updateRenderedSlide(ctx, idx, s);
-      ctx.replaceSlideAt(idx);
-      renderEditForm(ctx);
+      mutateActiveUnit(ctx, (unit) => {
+        const next = deepClone(unit);
+        if (kind === 'code') {
+          delete next.code;
+          delete next.lang;
+          delete next.codeTitle;
+        } else if (kind === 'chart') {
+          delete next.chart;
+          delete next.chartTitle;
+        } else if (kind === 'table') {
+          delete next.table;
+        } else if (kind === 'video') {
+          delete next.video;
+          delete next.embed;
+        }
+        return next;
+      });
       return;
     }
 
     const removePillarBtn = targetEl.closest('[data-remove-pillar]');
-    if (!removePillarBtn) return;
-    event.preventDefault();
-    const pIdx = Number.parseInt(removePillarBtn.getAttribute('data-remove-pillar') || '', 10);
-    if (Number.isNaN(pIdx)) return;
-    commitCurrentDrawerEdits(ctx);
-    const idx = ctx.getCurrentIndex();
-    const s = JSON.parse(JSON.stringify(ctx.getSlides()[idx] || {}));
-    if (Array.isArray(s.pillars) && s.pillars.length > 1) {
-      s.pillars.splice(pIdx, 1);
-      updateRenderedSlide(ctx, idx, s);
-      ctx.replaceSlideAt(idx);
-      renderEditForm(ctx);
+    if (removePillarBtn) {
+      event.preventDefault();
+      const pIdx = Number.parseInt(removePillarBtn.getAttribute('data-remove-pillar') || '', 10);
+      if (Number.isNaN(pIdx)) return;
+      mutateActiveUnit(ctx, (unit) => {
+        if (!Array.isArray(unit.pillars) || unit.pillars.length <= 1) return null;
+        const next = deepClone(unit);
+        next.pillars.splice(pIdx, 1);
+        return next;
+      });
+      return;
+    }
+
+    const removeItemBtn = targetEl.closest('[data-remove-item]');
+    if (removeItemBtn) {
+      event.preventDefault();
+      const iIdx = Number.parseInt(removeItemBtn.getAttribute('data-remove-item') || '', 10);
+      if (Number.isNaN(iIdx)) return;
+      mutateActiveUnit(ctx, (unit) => {
+        if (!Array.isArray(unit.items) || unit.items.length <= 1) return null;
+        const next = deepClone(unit);
+        next.items.splice(iIdx, 1);
+        return next;
+      });
     }
   });
 
   setupQuickEditSync(ctx);
 
+  // Image manager wiring
   setupImageRemoveButtons({
     root: content,
     onRemove: (imageIndex) => handleImageRemove(ctx, imageIndex),
     addTrackedListener,
   });
 
-  let pendingReplaceImageIndex = null;
+  setupImageFitButtons({
+    root: content,
+    onToggleFit: (imageIndex) => handleImageFitToggle(ctx, imageIndex),
+    addTrackedListener,
+  });
 
+  setupImageAiButtons({
+    root: content,
+    onAi: (imageIndex) => {
+      const slideObj = ctx.getSlides()[ctx.getCurrentIndex()];
+      if (!slideObj) return;
+      const unit = getFrameAt(slideObj, renderedFrameIndex);
+      const imgs = collectSlideImages(unit);
+      const slot = imgs[imageIndex] || {};
+      const bodyStr = Array.isArray(unit.body)
+        ? unit.body.filter((x) => typeof x === 'string').join(' ')
+        : (typeof unit.body === 'string' ? unit.body : '');
+      askAIForImage(null, {
+        slideIndex: ctx.getCurrentIndex(),
+        frameIndex: renderedFrameIndex,
+        imageIndex,
+        alt: slot.alt || slot.label || slot.search || '',
+        context: {
+          slideIndex: ctx.getCurrentIndex(),
+          frameIndex: renderedFrameIndex,
+          headline: unit.headline || unit.title || unit.quote || '',
+          body: bodyStr,
+          slideType: unit.type || 'standard',
+        },
+        onSuccess: () => renderEditForm(ctx),
+      });
+    },
+    addTrackedListener,
+  });
+
+  let pendingReplaceImageIndex = null;
   const dropzone = document.getElementById('image-manager-dropzone');
   if (dropzone) {
     const getImagePicker = () => {
@@ -1258,7 +1450,7 @@ export function renderEditForm(context) {
     };
 
     const picker = getImagePicker();
-    const handlePickerChange = () => {
+    picker.onchange = () => {
       const file = picker.files?.[0];
       const replaceIdx = pendingReplaceImageIndex;
       pendingReplaceImageIndex = null;
@@ -1267,17 +1459,12 @@ export function renderEditForm(context) {
       }
       picker.value = '';
     };
-    picker.onchange = handlePickerChange;
 
-    addTrackedListener(
-      document.getElementById('add-image-btn'),
-      'click',
-      (event) => {
-        event.preventDefault();
-        pendingReplaceImageIndex = null;
-        picker.click();
-      }
-    );
+    addTrackedListener(document.getElementById('add-image-btn'), 'click', (event) => {
+      event.preventDefault();
+      pendingReplaceImageIndex = null;
+      picker.click();
+    });
 
     setupImageReplaceButtons({
       root: content,
@@ -1298,6 +1485,7 @@ export function renderEditForm(context) {
     }
 
     addTrackedListener(dropzone, 'dragover', (event) => {
+      if (!event.dataTransfer?.types?.includes('Files')) return;
       event.preventDefault();
       dropzone.classList.add('is-drag-over');
     });
@@ -1307,9 +1495,10 @@ export function renderEditForm(context) {
     });
 
     addTrackedListener(dropzone, 'drop', (event) => {
+      if (!event.dataTransfer?.files?.length) return;
       event.preventDefault();
       dropzone.classList.remove('is-drag-over');
-      const files = Array.from(event.dataTransfer?.files || []);
+      const files = Array.from(event.dataTransfer.files);
       const imageFile = files.find((file) => file.type.startsWith('image/'));
       if (imageFile) {
         handleImageFile(ctx, imageFile, null);
@@ -1317,31 +1506,24 @@ export function renderEditForm(context) {
     });
   }
 
-  addTrackedListener(
-    document.getElementById('search-new-image-btn'),
-    'click',
-    () => {
-      const currentSlide = ctx.getSlides()[ctx.getCurrentIndex()];
-      if (!currentSlide) return;
-      const seedQuery = (currentSlide.headline || currentSlide.title || '')
-        .replace(/[^\p{L}\p{N}\s]/gu, '')
-        .trim()
-        .slice(0, 60);
-      openImageSearch({
-        slideIndex: ctx.getCurrentIndex(),
-        seedQuery,
-        onPick: (imageData) => {
-          const slideIdx = ctx.getCurrentIndex();
-          const slideObj = ctx.getSlides()[slideIdx];
-          if (!slideObj) return;
-          const updatedSlide = addImageToSlide(slideObj, imageData);
-          updateRenderedSlide(ctx, slideIdx, updatedSlide);
-          ctx.replaceSlideAt(slideIdx);
-        },
-        onSuccess: () => renderEditForm(ctx),
-      });
-    }
-  );
+  addTrackedListener(document.getElementById('search-new-image-btn'), 'click', () => {
+    const slideObj = ctx.getSlides()[ctx.getCurrentIndex()];
+    if (!slideObj) return;
+    const unit = getFrameAt(slideObj, renderedFrameIndex);
+    const seedQuery = (unit.headline || unit.title || '')
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .trim()
+      .slice(0, 60);
+    openImageSearch({
+      slideIndex: ctx.getCurrentIndex(),
+      frameIndex: renderedFrameIndex,
+      seedQuery,
+      onPick: (imageData) => {
+        mutateActiveUnit(ctx, (u) => addImageToSlide(u, imageData));
+      },
+      onSuccess: () => renderEditForm(ctx),
+    });
+  });
 
   const imageList = content.querySelector('.edit-drawer__image-list');
   if (imageList instanceof HTMLElement) {
@@ -1358,25 +1540,20 @@ export function renderEditForm(context) {
     addTrackedListener,
   });
 
-
   setupImageSearchButtons({
     root: content,
     onSearch: (imageIndex) => {
-      const currentSlide = ctx.getSlides()[ctx.getCurrentIndex()];
-      if (!currentSlide) return;
-
-      // Seed the search with the image slot's own alt text first: alt is
-      // written as a findable description, while headlines are often puns
-      // ("An Explosive History" finds pizza, "taco stand street food" finds
-      // tacos). Headline stays as the fallback.
-      const slotAlt = collectSlideImages(currentSlide)[imageIndex]?.alt || '';
-      const seedQuery = (slotAlt || currentSlide.headline || currentSlide.title || '')
+      const slideObj = ctx.getSlides()[ctx.getCurrentIndex()];
+      if (!slideObj) return;
+      const unit = getFrameAt(slideObj, renderedFrameIndex);
+      const slotAlt = collectSlideImages(unit)[imageIndex]?.alt || '';
+      const seedQuery = (slotAlt || unit.headline || unit.title || '')
         .replace(/[^\p{L}\p{N}\s]/gu, '')
         .trim()
         .slice(0, 60);
-
       openImageSearch({
         slideIndex: ctx.getCurrentIndex(),
+        frameIndex: renderedFrameIndex,
         imageIndex,
         seedQuery,
         onSuccess: () => renderEditForm(ctx),
@@ -1385,25 +1562,15 @@ export function renderEditForm(context) {
     addTrackedListener,
   });
 
-  // Setup alt text input event listeners using event delegation
   addTrackedListener(content, 'input', (event) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || !input.matches('.edit-drawer__image-alt-input')) return;
-
     const imageIndex = Number.parseInt(input.dataset.imageIndex || '', 10);
     if (Number.isNaN(imageIndex)) return;
-    const altText = input.value;
-    handleImageAltUpdate(ctx, imageIndex, altText);
+    handleImageAltUpdate(ctx, imageIndex, input.value);
   });
 }
 
-/**
- * @param {object} context
- */
-
-/**
- * @param {object} context
- */
 export function moveCurrentSlide(context, delta) {
   const ctx = ensureContext(context);
   if (typeof ctx.moveSlideAt !== 'function') return;
@@ -1422,7 +1589,7 @@ export function moveCurrentSlide(context, delta) {
     const fallbackBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById(fallbackBtnId));
     const focusTarget = preferredBtn && !preferredBtn.disabled ? preferredBtn : fallbackBtn;
     focusTarget?.focus({ preventScroll: true });
-    ctx.showHudStatus(`✓ Moved to slide ${targetIndex + 1}`, 'success');
+    ctx.showHudStatus(`Moved to slide ${targetIndex + 1}`, 'success');
     setTimeout(() => ctx.hideHudStatus(), 1400);
   }
 }
@@ -1435,18 +1602,14 @@ export function duplicateCurrentSlide(context) {
   const currentSlide = slides[currentIndex];
   if (!currentSlide) return;
 
-  const duplicatedSlide = JSON.parse(JSON.stringify(currentSlide));
+  const duplicatedSlide = deepClone(currentSlide);
   const newIndex = currentIndex + 1;
   ctx.insertSlideAt(newIndex, duplicatedSlide, { activate: true });
-  ctx.closeDrawer();
-  ctx.showHudStatus('✓ Slide duplicated', 'success');
-  setTimeout(() => ctx.hideHudStatus(), 1600);
+  ctx.showHudStatus('Slide duplicated', 'success');
+  setTimeout(() => ctx.hideHudStatus(), 1500);
   debug('Slide duplicated');
 }
 
-/**
- * @param {object} context
- */
 export function deleteCurrentSlide(context) {
   const ctx = ensureContext(context);
   const slides = ctx.getSlides();
@@ -1458,8 +1621,6 @@ export function deleteCurrentSlide(context) {
     return;
   }
 
-  // Soft two-tap confirm instead of a native dialog: first tap arms the
-  // button for 3s, second tap deletes. Pain-free zone.
   const deleteBtn = document.getElementById('delete-slide-btn');
   if (deleteBtn && deleteBtn.dataset.armed !== 'true') {
     deleteBtn.dataset.armed = 'true';
@@ -1468,7 +1629,7 @@ export function deleteCurrentSlide(context) {
     setTimeout(() => {
       if (deleteBtn.isConnected && deleteBtn.dataset.armed === 'true') {
         delete deleteBtn.dataset.armed;
-        deleteBtn.textContent = 'Delete';
+        deleteBtn.innerHTML = `${iconSvg('trash', { size: 14 })} Delete`;
         deleteBtn.classList.remove('is-armed');
       }
     }, 3000);
@@ -1479,18 +1640,12 @@ export function deleteCurrentSlide(context) {
     deleteBtn.classList.remove('is-armed');
   }
 
-  // Cancel any pending debounced autosave and invalidate the rendered slide
-  // reference BEFORE splicing slides, so setActiveSlide's flush hook never
-  // writes the deleted slide's form state over the neighbour that shifts into
-  // this index.
   cancelPendingEditDrawerWork();
 
-  // removeSlideAt (via deleteSlideAt) already re-renders, re-indexes, and
-  // persists the deck — no extra replaceSlideAt needed here.
   const success = ctx.deleteSlideAt(currentIndex);
   if (success) {
     ctx.closeDrawer();
-    ctx.showHudStatus('✓ Slide deleted', 'success');
+    ctx.showHudStatus('Slide deleted', 'success');
     setTimeout(() => ctx.hideHudStatus(), 1600);
     debug('Slide deleted');
   }

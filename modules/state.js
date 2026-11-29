@@ -14,7 +14,9 @@
 export let slides = [];
 export let slideElements = [];
 export let currentIndex = 0;
+export let currentFrameIndex = 0;
 export let isOverview = false;
+export const slideFramePositions = new Map();
 const preloadedImages = new Set();
 const MAX_PRELOADED_IMAGES = 50;
 
@@ -68,6 +70,10 @@ export function setSlideElements(newElements) {
 
 export function setCurrentIndex(newIndex) {
   currentIndex = newIndex;
+}
+
+export function setCurrentFrameIndex(newFrameIndex) {
+  currentFrameIndex = Math.max(0, Number.isFinite(newFrameIndex) ? Math.floor(newFrameIndex) : 0);
 }
 
 export function setOverview(state) {

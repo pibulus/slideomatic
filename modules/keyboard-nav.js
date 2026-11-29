@@ -1,15 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Keyboard Navigation Module
-// ═══════════════════════════════════════════════════════════════════════════
-//
-// Centralizes all keyboard shortcut handling for Slide-o-Matic.
-// - Registers global key listeners
-// - Dispatches key combos to supplied callbacks
-// - Documents default keyboard behaviors in one place
-//
-// Dependencies: None (expects callbacks from main.js)
-// Used by: main.js
-//
+// Keyboard Navigation Module (2D Slides + Multi-Frame + Undo/Redo)
 // ═══════════════════════════════════════════════════════════════════════════
 
 const defaultContext = {
@@ -19,19 +9,27 @@ const defaultContext = {
   getOverviewCursor: () => 0,
   toggleOverview: () => {},
   toggleSpeakerNotes: () => {},
-  setActiveSlide: (_index) => {},
+  setActiveSlide: (_index, _frame) => {},
+  stepNext: () => {},
+  stepPrev: () => {},
+  stepVertical: (_delta) => false,
   getCurrentIndex: () => 0,
   getSlideCount: () => 0,
   toggleEditDrawer: () => {},
+  toggleDeckPanel: () => {},
   openDeckPanel: () => {},
+  randomizeTheme: () => {},
   toggleVoiceRecording: (_mode) => {},
-  openSettingsModal: () => {},
-  closeSettingsModal: () => {},
   toggleKeyboardHelp: () => {},
   toggleSlideIndex: () => {},
   toggleHud: () => {},
   toggleRadio: () => {},
+  undo: () => false,
+  redo: () => false,
 };
+
+const BLOCKING_OVERLAY_SELECTOR =
+  '.modal-base.is-open, .cheat-console.is-open, .slide-index.is-open, .image-modal.is-active';
 
 let keyboardContext = { ...defaultContext };
 let keydownHandler = null;
@@ -44,25 +42,37 @@ export function initKeyboardNav(partialContext = {}) {
   }
 
   keydownHandler = (event) => {
-    // Never hijack browser/system shortcuts: Cmd+D used to download the
-    // deck instead of bookmarking, Ctrl+U opened the file picker over
-    // view-source, Cmd+S opened Settings over save-page, etc.
-    if (event.metaKey || event.ctrlKey || event.altKey) {
-      return;
-    }
-
     const target = event.target;
-    if (
-      target &&
+    const isTypingField =
       target instanceof HTMLElement &&
-      (target.matches('input, textarea, select') || target.isContentEditable)
-    ) {
+      (target.matches('input, textarea, select') || target.isContentEditable);
+
+    // Undo / Redo when not focused inside a text input (preserves native field undo)
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+      if (!isTypingField && !document.querySelector(BLOCKING_OVERLAY_SELECTOR)) {
+        const lower = event.key.toLowerCase();
+        if (lower === 'z' && !event.shiftKey) {
+          if (keyboardContext.undo?.()) {
+            event.preventDefault();
+          }
+          return;
+        }
+        if ((lower === 'z' && event.shiftKey) || (lower === 'y' && event.ctrlKey)) {
+          if (keyboardContext.redo?.()) {
+            event.preventDefault();
+          }
+          return;
+        }
+      }
       return;
     }
 
-    // Disable global shortcuts if a modal is open
-    // We allow drawers to stay open while navigating or toggling other drawers
-    if (document.querySelector('.modal-base.is-open, .cheat-console.is-open, .slide-index.is-open')) {
+    if (event.altKey || isTypingField) {
+      return;
+    }
+
+    // Disable global shortcuts whenever a modal, lightbox, console, or jump list is open
+    if (document.querySelector(BLOCKING_OVERLAY_SELECTOR)) {
       return;
     }
 
@@ -74,7 +84,7 @@ export function initKeyboardNav(partialContext = {}) {
       target instanceof HTMLElement &&
       Boolean(
         target.closest(
-          'button, a, summary, [role="button"], [role="tab"], [role="radio"], .edit-drawer.is-open'
+          'button, a, summary, [role="button"], [role="tab"], [role="radio"], [role="slider"], .edit-drawer.is-open'
         )
       );
 
@@ -101,121 +111,151 @@ export function initKeyboardNav(partialContext = {}) {
       }
       if (key === 'Enter' || (key === ' ' && !isInteractiveTarget)) {
         event.preventDefault();
-        flashKeyFeedback('↵');
         context.exitOverview(context.getOverviewCursor());
         return;
       }
       if (key === 'Escape') {
         event.preventDefault();
-        flashKeyFeedback('ESC');
         context.exitOverview();
         return;
       }
       if (key === 'Home' || key === 'End') {
-        // Jump the grid cursor instead of falling through to setActiveSlide,
-        // which would tear the deck out of overview mid-layout.
         event.preventDefault();
-        flashKeyFeedback(key === 'Home' ? '⇤' : '⇥');
         context.moveOverviewCursorBy(key === 'Home' ? -9999 : 9999, 0);
         return;
       }
     }
 
-    if (key === 'ArrowRight' || (key === ' ' && !isInteractiveTarget)) {
+    // Space / Shift+Space: linear step through frames and slides (ideal for presenting)
+    if (key === ' ' && !isInteractiveTarget) {
       event.preventDefault();
-      flashKeyFeedback('→');
-      context.setActiveSlide(context.getCurrentIndex() + 1);
+      if (event.shiftKey) {
+        context.stepPrev();
+      } else {
+        context.stepNext();
+      }
       return;
     }
 
-    if (key === 'ArrowLeft') {
+    if (key === 'Backspace' && !isInteractiveTarget) {
       event.preventDefault();
-      flashKeyFeedback('←');
-      context.setActiveSlide(context.getCurrentIndex() - 1);
+      context.stepPrev();
       return;
     }
 
-    if (key === 'Home') {
-      event.preventDefault();
-      flashKeyFeedback('⇤');
-      context.setActiveSlide(0);
+    // ArrowDown / ArrowUp: vertical frames within multi-frame slides (falls through to native scroll if single-frame)
+    if (key === 'ArrowDown' && !isInteractiveTarget) {
+      if (context.stepVertical(1)) {
+        event.preventDefault();
+      }
       return;
     }
 
-    if (key === 'End') {
+    if (key === 'ArrowUp' && !isInteractiveTarget) {
+      if (context.stepVertical(-1)) {
+        event.preventDefault();
+      }
+      return;
+    }
+
+    // Hardware presenter clickers send PageDown / PageUp
+    if (key === 'PageDown') {
       event.preventDefault();
-      flashKeyFeedback('⇥');
-      context.setActiveSlide(Math.max(0, context.getSlideCount() - 1));
+      context.stepNext();
+      return;
+    }
+
+    if (key === 'PageUp') {
+      event.preventDefault();
+      context.stepPrev();
+      return;
+    }
+
+    if (key === 'ArrowRight' && !isInteractiveTarget) {
+      event.preventDefault();
+      context.setActiveSlide(context.getCurrentIndex() + 1, 0);
+      return;
+    }
+
+    if (key === 'ArrowLeft' && !isInteractiveTarget) {
+      event.preventDefault();
+      context.setActiveSlide(context.getCurrentIndex() - 1, 0);
+      return;
+    }
+
+    if (key === 'Home' && !isInteractiveTarget) {
+      event.preventDefault();
+      context.setActiveSlide(0, 0);
+      return;
+    }
+
+    if (key === 'End' && !isInteractiveTarget) {
+      event.preventDefault();
+      context.setActiveSlide(Math.max(0, context.getSlideCount() - 1), 0);
       return;
     }
 
     if (lowerKey === 'o') {
       event.preventDefault();
-      flashKeyFeedback('O');
       context.toggleOverview();
       return;
     }
 
     if (lowerKey === 'n') {
       event.preventDefault();
-      flashKeyFeedback('N');
       context.toggleSpeakerNotes();
       return;
     }
 
     if (lowerKey === 'e') {
       event.preventDefault();
-      const drawerIsOpen = context.toggleEditDrawer();
-      if (!drawerIsOpen) {
-        flashKeyFeedback('E');
-      }
+      context.toggleEditDrawer();
       return;
     }
 
     if (lowerKey === 'v') {
       event.preventDefault();
-      flashKeyFeedback('V');
       context.toggleVoiceRecording('add');
       return;
     }
 
     if (lowerKey === 's') {
       event.preventDefault();
-      flashKeyFeedback('S');
-      context.openDeckPanel();
+      if (typeof context.toggleDeckPanel === 'function') {
+        context.toggleDeckPanel();
+      } else {
+        context.openDeckPanel();
+      }
+      return;
+    }
+
+    if (lowerKey === 't') {
+      event.preventDefault();
+      context.randomizeTheme?.();
       return;
     }
 
     if (lowerKey === 'h') {
       event.preventDefault();
-      flashKeyFeedback('H');
       context.toggleHud();
       return;
     }
 
     if (lowerKey === 'i') {
       event.preventDefault();
-      flashKeyFeedback('I');
       context.toggleSlideIndex();
       return;
     }
 
     if (lowerKey === 'r') {
       event.preventDefault();
-      flashKeyFeedback('R');
       context.toggleRadio();
       return;
     }
 
     if (lowerKey === '?' || (event.shiftKey && lowerKey === '/')) {
       event.preventDefault();
-      flashKeyFeedback('?');
       context.toggleKeyboardHelp();
-      return;
-    }
-
-    if (key === 'Escape') {
-      context.closeSettingsModal();
     }
   };
 
@@ -227,8 +267,4 @@ export function initKeyboardNav(partialContext = {}) {
       keydownHandler = null;
     }
   };
-}
-
-function flashKeyFeedback() {
-  // Key feedback HUD disabled intentionally.
 }

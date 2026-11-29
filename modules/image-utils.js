@@ -1,29 +1,38 @@
 import { debug } from './constants.js';
-import { slides, slideElements } from './state.js';
+import { slides, slideElements, currentFrameIndex } from './state.js';
+import { getFrameAt, walkSlideImages } from './slide-frames.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Image Utilities Module
+// Image Utilities Module (Single-Frame + Multi-Frame Safe)
 // ═══════════════════════════════════════════════════════════════════════════
 
 const assetDeletionQueue = new Map();
 let assetCleanupTimer = null;
 
 export function extractSlideContext(placeholderElement) {
-    const slideElement = placeholderElement.closest('.slide');
+    const slideElement = placeholderElement?.closest?.('.slide');
     const slideIndex = slideElement ? slideElements.indexOf(slideElement) : -1;
-    const slide = slideIndex >= 0 ? slides[slideIndex] : {};
+    const rawSlide = slideIndex >= 0 ? slides[slideIndex] : {};
+    const frameEl = placeholderElement?.closest?.('.slide__frame');
+    const frameIndex = frameEl
+        ? Number.parseInt(frameEl.dataset.frameIndex || '0', 10) || 0
+        : currentFrameIndex;
+    const unit = getFrameAt(rawSlide, frameIndex) || rawSlide || {};
 
     return {
         slideIndex,
-        slide,
-        headline: slide.headline || slide.title || '',
-        body: Array.isArray(slide.body) ? slide.body.join(' ') : (slide.body || ''),
-        slideType: slide.type || 'standard'
+        frameIndex,
+        slide: unit,
+        headline: unit.headline || unit.title || rawSlide.headline || rawSlide.title || '',
+        body: Array.isArray(unit.body)
+            ? unit.body.map((b) => (typeof b === 'string' ? b : b?.text || b?.title || '')).join(' ')
+            : (unit.body || ''),
+        slideType: unit.type || 'standard',
     };
 }
 
 export function findSlideIndexForPlaceholder(placeholderElement) {
-    const slideElement = placeholderElement.closest('.slide');
+    const slideElement = placeholderElement?.closest?.('.slide');
     if (!slideElement) return -1;
     return slideElements.indexOf(slideElement);
 }
@@ -42,63 +51,29 @@ export function updateSlideImage(slideIndex, imageData, placeholderElement) {
         }
     }
 
-    debug('Fallback to top-level slide.image');
-    if (!slide.image) {
-        slide.image = {};
+    const frameEl = placeholderElement?.closest?.('.slide__frame');
+    const frameIdx = frameEl ? Number.parseInt(frameEl.dataset.frameIndex || '0', 10) || 0 : currentFrameIndex;
+    const unit = getFrameAt(slide, frameIdx) || slide;
+
+    debug('Fallback to active unit image');
+    if (!unit.image || typeof unit.image !== 'object') {
+        unit.image = {};
     }
-    handleImageReplacement(slide.image, imageData);
-    Object.assign(slide.image, imageData);
+    handleImageReplacement(unit.image, imageData);
+    Object.assign(unit.image, imageData);
 }
 
 function findAndUpdateImageInSlide(slide, targetImageRef, newImageData) {
-    if (slide.image === targetImageRef) {
-        handleImageReplacement(targetImageRef, newImageData);
-        Object.assign(slide.image, newImageData);
-        return true;
-    }
-
-    if (Array.isArray(slide.media)) {
-        for (const mediaItem of slide.media) {
-            if (mediaItem.image === targetImageRef) {
-                handleImageReplacement(mediaItem.image, newImageData);
-                Object.assign(mediaItem.image, newImageData);
-                return true;
-            }
+    let matched = false;
+    walkSlideImages(slide, ({ container, key, image }) => {
+        if (matched) return;
+        if (image === targetImageRef && typeof image === 'object') {
+            handleImageReplacement(image, newImageData);
+            Object.assign(container[key], newImageData);
+            matched = true;
         }
-    }
-
-    if (Array.isArray(slide.items)) {
-        for (const item of slide.items) {
-            if (item.image === targetImageRef) {
-                handleImageReplacement(item.image, newImageData);
-                Object.assign(item.image, newImageData);
-                return true;
-            }
-        }
-    }
-
-    if (slide.left?.image === targetImageRef) {
-        handleImageReplacement(slide.left.image, newImageData);
-        Object.assign(slide.left.image, newImageData);
-        return true;
-    }
-    if (slide.right?.image === targetImageRef) {
-        handleImageReplacement(slide.right.image, newImageData);
-        Object.assign(slide.right.image, newImageData);
-        return true;
-    }
-
-    if (Array.isArray(slide.pillars)) {
-        for (const pillar of slide.pillars) {
-            if (pillar.image === targetImageRef) {
-                handleImageReplacement(pillar.image, newImageData);
-                Object.assign(pillar.image, newImageData);
-                return true;
-            }
-        }
-    }
-
-    return false;
+    });
+    return matched;
 }
 
 function handleImageReplacement(existingImage, nextImageData) {
@@ -109,57 +84,20 @@ function handleImageReplacement(existingImage, nextImageData) {
     }
 }
 
-export function collectImagePaths(slide) {
-    if (!slide || typeof slide !== 'object') return [];
-
+export function collectImagePaths(slideOrUnit) {
+    if (!slideOrUnit || typeof slideOrUnit !== 'object') return [];
     const entries = [];
-    const push = (path, image) => {
-        if (image?.src !== undefined) { // Check for existence, src might be empty string
+    walkSlideImages(slideOrUnit, ({ path, image, isLegacyGraphData }) => {
+        if (isLegacyGraphData) return;
+        if (image && typeof image === 'object') {
             entries.push({ path, image });
-        } else if (image && typeof image === 'object' && !image.src) {
-             // Handle empty image objects (placeholders)
-             entries.push({ path, image });
         }
-    };
-
-    // Helper to safely access and push
-    const checkAndPush = (obj, key, pathPrefix) => {
-        if (obj?.[key]) {
-             push([...pathPrefix, key], obj[key]);
-        }
-    };
-
-    // Top-level image
-    checkAndPush(slide, 'image', []);
-
-    // Arrays
-    if (Array.isArray(slide.media)) {
-        slide.media.forEach((item, index) => {
-            checkAndPush(item, 'image', ['media', index]);
-        });
-    }
-
-    if (Array.isArray(slide.items)) {
-        slide.items.forEach((item, index) => {
-            checkAndPush(item, 'image', ['items', index]);
-        });
-    }
-
-    if (Array.isArray(slide.pillars)) {
-        slide.pillars.forEach((pillar, index) => {
-            checkAndPush(pillar, 'image', ['pillars', index]);
-        });
-    }
-
-    // Left/Right
-    if (slide.left) checkAndPush(slide.left, 'image', ['left']);
-    if (slide.right) checkAndPush(slide.right, 'image', ['right']);
-
+    });
     return entries;
 }
 
-export function collectSlideImages(slide) {
-    return collectImagePaths(slide).map((entry) => entry.image);
+export function collectSlideImages(slideOrUnit) {
+    return collectImagePaths(slideOrUnit).map((entry) => entry.image);
 }
 
 export function getContainerAtPath(slide, path) {
@@ -174,13 +112,13 @@ export function getContainerAtPath(slide, path) {
     return { container: current, key };
 }
 
-export function updateSlideImageByIndex(slideIndex, imageIndex, imageData) {
+export function updateSlideImageByIndex(slideIndex, imageIndex, imageData, frameIndex = null) {
     if (slideIndex < 0 || slideIndex >= slides.length) return false;
     const slide = slides[slideIndex];
-    
-    const imagePaths = collectImagePaths(slide);
+    const targetUnit = frameIndex !== null ? getFrameAt(slide, frameIndex) : slide;
+    const imagePaths = collectImagePaths(targetUnit);
     const target = imagePaths[imageIndex];
-    
+
     if (!target || !target.image) {
         console.warn('Image index out of bounds');
         return false;
@@ -192,7 +130,7 @@ export function updateSlideImageByIndex(slideIndex, imageIndex, imageData) {
 }
 
 export function showImageError(placeholderElement, message) {
-    const text = placeholderElement.querySelector('.image-placeholder__text');
+    const text = placeholderElement?.querySelector?.('.image-placeholder__text');
     if (!text) return;
 
     const previousText = text.dataset.originalText || text.textContent;
@@ -243,19 +181,15 @@ export async function flushAssetDeletions() {
 
 export function cleanupSlideAssets(slide) {
     if (!slide) return;
-    const images = [];
-    if (slide.image) images.push(slide.image);
-    if (Array.isArray(slide.media)) slide.media.forEach(m => m.image && images.push(m.image));
-    if (Array.isArray(slide.items)) slide.items.forEach(i => i.image && images.push(i.image));
-    if (slide.left?.image) images.push(slide.left.image);
-    if (slide.right?.image) images.push(slide.right.image);
-    if (Array.isArray(slide.pillars)) slide.pillars.forEach(p => p.image && images.push(p.image));
-
-    images.forEach(img => maybeScheduleAssetCleanup(img));
+    walkSlideImages(slide, ({ image }) => {
+        if (image && typeof image === 'object') {
+            maybeScheduleAssetCleanup(image);
+        }
+    });
 }
 
 export function cleanupAllSlideAssets() {
-    slides.forEach(slide => cleanupSlideAssets(slide));
+    slides.forEach((slide) => cleanupSlideAssets(slide));
 }
 
 export function normalizeOrientation(val) {

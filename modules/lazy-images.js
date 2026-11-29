@@ -7,8 +7,7 @@ function getLazyImageObserver() {
   lazyImageObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
       if (!entry.isIntersecting) return;
-      const img = entry.target;
-      loadLazyImage(img);
+      loadLazyImage(entry.target);
     });
   }, { rootMargin: '200px 0px' });
   return lazyImageObserver;
@@ -21,9 +20,6 @@ export function registerLazyImage(img, src) {
   img.loading = 'lazy';
   img.decoding = 'async';
   img.classList.add('is-loading');
-  img.addEventListener('load', () => {
-    img.classList.remove('is-loading');
-  }, { once: true });
   getLazyImageObserver().observe(img);
 }
 
@@ -31,8 +27,17 @@ export function loadLazyImage(img) {
   if (!img || !img.dataset || !img.dataset.src) return;
   const actualSrc = img.dataset.src;
   delete img.dataset.src;
+
+  const done = () => {
+    img.classList.remove('is-loading');
+  };
+  img.addEventListener('load', done, { once: true });
+  img.addEventListener('error', done, { once: true });
   img.src = actualSrc;
-  img.classList.remove('is-loading');
+
+  if (img.complete && img.naturalWidth > 0) {
+    done();
+  }
   if (lazyImageObserver) {
     lazyImageObserver.unobserve(img);
   }

@@ -1,15 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Deck Persistence Module
-// ═══════════════════════════════════════════════════════════════════════════
-//
-// Handles all slide deck loading and persistence responsibilities:
-// - Loading slides from URL params, localStorage, or bundled JSON
-// - Persisting edits to localStorage and managing deck metadata
-// - Generating deck IDs and saving copies
-//
-// Dependencies: state.js, utils.js
-// Used by: main.js (orchestrator)
-//
+// Deck Persistence Module (Frame-Aware, Metadata-Safe, Honest Error Handling)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import {
@@ -26,26 +16,20 @@ import {
 } from './state.js';
 import { deriveDeckName } from './utils.js';
 import { validateSlides } from './validation.js';
+import { walkSlideImages } from './slide-frames.js';
 
 const noop = () => {};
+const CORRUPT_BACKUP_PREFIX = 'slideomatic_corrupt_backup:';
+const MAX_CORRUPT_BACKUPS = 3;
 
-/** @type {(param: string) => string | null} */
 let getParamHook = () => null;
-/** @type {(message: string, type?: string) => void} */
 let showHudStatusHook = noop;
-/** @type {() => void} */
 let hideHudStatusHook = noop;
-/** @type {(status: string) => void} */
 let showSaveStatusHook = noop;
-/** @type {() => void} */
 let updateDeckNameDisplayHook = noop;
-/** @type {(type: string) => any} */
 let getSlideTemplateHook = () => ({ type: 'title' });
-/** @type {(theme: any) => void} */
 let applySharedThemeHook = noop;
-/** @type {() => any} */
 let getCurrentThemeHook = () => null;
-/** @type {(options?: { invalid?: boolean }) => Promise<string | null>} */
 let requestSharePasswordHook = null;
 
 export function registerDeckPersistenceHooks(hooks = {}) {
@@ -53,30 +37,19 @@ export function registerDeckPersistenceHooks(hooks = {}) {
   if (typeof hooks.showHudStatus === 'function') showHudStatusHook = hooks.showHudStatus;
   if (typeof hooks.hideHudStatus === 'function') hideHudStatusHook = hooks.hideHudStatus;
   if (typeof hooks.showSaveStatus === 'function') showSaveStatusHook = hooks.showSaveStatus;
-  if (typeof hooks.updateDeckNameDisplay === 'function') {
-    updateDeckNameDisplayHook = hooks.updateDeckNameDisplay;
-  }
-  if (typeof hooks.getSlideTemplate === 'function') {
-    getSlideTemplateHook = hooks.getSlideTemplate;
-  }
-  if (typeof hooks.applySharedTheme === 'function') {
-    applySharedThemeHook = hooks.applySharedTheme;
-  }
-  if (typeof hooks.getCurrentTheme === 'function') {
-    getCurrentThemeHook = hooks.getCurrentTheme;
-  }
-  if (typeof hooks.requestSharePassword === 'function') {
-    requestSharePasswordHook = hooks.requestSharePassword;
-  }
+  if (typeof hooks.updateDeckNameDisplay === 'function') updateDeckNameDisplayHook = hooks.updateDeckNameDisplay;
+  if (typeof hooks.getSlideTemplate === 'function') getSlideTemplateHook = hooks.getSlideTemplate;
+  if (typeof hooks.applySharedTheme === 'function') applySharedThemeHook = hooks.applySharedTheme;
+  if (typeof hooks.getCurrentTheme === 'function') getCurrentThemeHook = hooks.getCurrentTheme;
+  if (typeof hooks.requestSharePassword === 'function') requestSharePasswordHook = hooks.requestSharePassword;
 }
 
 export async function loadSlides() {
   const shareParam = getParamHook('share');
   if (shareParam) {
-    const sharedSlides = await attemptSharedDeckLoad(shareParam);
-    if (Array.isArray(sharedSlides) && sharedSlides.length) {
-      return sharedSlides;
-    }
+    // Explicit /s/:slug requests must either resolve or surface an honest error card
+    // instead of silently displaying the default welcome deck under a broken share URL.
+    return await attemptSharedDeckLoad(shareParam);
   }
 
   const urlParam = getParamHook('url');
@@ -87,9 +60,6 @@ export async function loadSlides() {
         throw new Error(`Failed to fetch from URL: ${urlParam}`);
       }
       const data = await response.json();
-      // Accept both bare arrays and the app's own export shape
-      // ({version, meta, theme, slides}) — a hosted JSON backup used to be
-      // rejected silently and fall through to the default deck.
       const urlSlides = Array.isArray(data)
         ? data
         : data && typeof data === 'object' && Array.isArray(data.slides)
@@ -99,14 +69,14 @@ export async function loadSlides() {
         if (!Array.isArray(data) && data.theme) {
           applySharedThemeHook(data.theme);
         }
-        showHudStatusHook('✓ Loaded deck from URL', 'success');
-        setTimeout(hideHudStatusHook, 2000);
+        showHudStatusHook('Loaded deck from URL', 'success');
+        setTimeout(hideHudStatusHook, 1800);
         return urlSlides;
       }
       throw new Error('URL did not contain a deck (expected a slides array)');
     } catch (error) {
       console.error('Failed to load deck from URL', error);
-      showHudStatusHook('⚠️ Failed to load deck from URL', 'error');
+      showHudStatusHook('Could not load deck from URL', 'error');
       setTimeout(hideHudStatusHook, 3000);
     }
   }
@@ -117,11 +87,10 @@ export async function loadSlides() {
       const json = await decodeDataParam(dataParam);
       const data = JSON.parse(json);
 
-      // Support both plain arrays (legacy) and {slides, theme} objects
       if (Array.isArray(data)) {
         const result = materializeSharedDeck(data, { source: 'share:data' });
         showHudStatusHook(
-          result.persisted ? '✓ Shared deck copied locally' : '✓ Loaded shared deck',
+          result.persisted ? 'Shared deck copied locally' : 'Loaded shared deck',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -137,7 +106,7 @@ export async function loadSlides() {
           meta: data.meta,
         });
         showHudStatusHook(
-          result.persisted ? '✓ Shared deck copied locally' : '✓ Loaded shared deck',
+          result.persisted ? 'Shared deck copied locally' : 'Loaded shared deck',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -145,8 +114,7 @@ export async function loadSlides() {
       }
     } catch (error) {
       console.error('Failed to load deck from data parameter', error);
-      showHudStatusHook('⚠️ Failed to load shared deck', 'error');
-      setTimeout(hideHudStatusHook, 3000);
+      throw new Error('This share link appears damaged or truncated. Ask the sender for a fresh link or JSON backup.');
     }
   }
 
@@ -155,9 +123,9 @@ export async function loadSlides() {
     if (Array.isArray(stored)) {
       return stored.slice();
     }
-    console.warn('[loadSlides] No stored deck found, creating blank template');
-    setSlides([getSlideTemplateHook('title')]);
-    persistSlides({ suppressWarning: true });
+    const blank = [getSlideTemplateHook('title')];
+    setSlides(blank);
+    // Defer persisting untouched blank decks until first real edit (prevents "Title Goes Here" shelf spam)
     return slides.slice();
   }
 
@@ -166,9 +134,6 @@ export async function loadSlides() {
     const response = await fetch(slidesPath, { cache: 'no-store' });
     if (response.ok) {
       const data = await response.json();
-      // A deck file may be a bare array (legacy) or {theme, slides} so a deck
-      // can carry its own palette. The url= and data= loaders already accept
-      // both shapes; ?slides= used to reject the wrapped one silently.
       if (Array.isArray(data)) {
         return data;
       }
@@ -182,10 +147,8 @@ export async function loadSlides() {
     throw new Error(`Slides file ${slidesPath} is missing or not a slides array`);
   } catch (error) {
     console.warn(`Unable to load slides from ${slidesPath}, starting with blank deck`, error);
-    // Only toast when a specific deck was requested — a bare /deck.html
-    // falling back to a blank starter is expected, a dead ?slides= link isn't.
     if (getParamHook('slides')) {
-      showHudStatusHook('⚠️ Could not load that deck — starting blank', 'warning');
+      showHudStatusHook('Could not load that deck — starting blank', 'warning');
       setTimeout(hideHudStatusHook, 3000);
     }
   }
@@ -216,27 +179,29 @@ async function attemptSharedDeckLoad(shareId) {
           meta: record.meta,
         });
         showHudStatusHook(
-          result.persisted ? '✓ Shared deck copied locally' : '✓ Loaded shared deck',
+          result.persisted ? 'Shared deck copied locally' : 'Loaded shared deck',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
         return result.slides;
       }
-      throw new Error('Malformed shared deck payload');
+      throw new Error('This shared deck arrived with an unreadable payload.');
     } catch (error) {
       if (error instanceof SharePasswordError) {
         password = await requestPassphrase(error.invalidPassword);
         if (!password) {
-          showHudStatusHook('Share requires a passphrase.', 'error');
-          setTimeout(hideHudStatusHook, 3000);
-          return null;
+          throw new Error('A passphrase is required to unlock this shared deck. Refresh to try again.');
         }
         continue;
       }
       console.error('Failed to load shared deck', error);
-      showHudStatusHook('⚠️ Failed to load shared deck', 'error');
-      setTimeout(hideHudStatusHook, 3000);
-      return null;
+      if (error?.status === 404) {
+        throw new Error('This shared link has expired or could not be found.');
+      }
+      if (error?.status === 429) {
+        throw new Error('Too many unlock attempts — wait a moment and refresh.');
+      }
+      throw new Error(error?.message || 'Could not reach the shared deck right now.');
     }
   }
 }
@@ -256,7 +221,7 @@ async function fetchSharedRecord(shareId, password) {
   try {
     payload = await response.json();
   } catch {
-    // Ignore – handled below
+    // Non-JSON error body
   }
 
   if (response.status === 401 && payload?.requiresPassword) {
@@ -286,26 +251,14 @@ async function requestPassphrase(isInvalid) {
   return response ? response.trim() : null;
 }
 
-// The recipient's local copy must not carry assetId/storage refs: slide
-// deletes and JSON imports queue those ids against the unauthenticated
-// delete-asset endpoint, which would break the original share (and, via
-// global dedup, other people's shares) for everyone. The image URLs still
-// load; only the "I own this blob" markers are dropped.
 function detachSharedAssetRefs(slideArray) {
-  const detach = (image) => {
-    if (image && typeof image === 'object' && image.assetId) {
-      delete image.assetId;
-      delete image.storage;
-    }
-  };
   slideArray.forEach((slide) => {
-    if (!slide || typeof slide !== 'object') return;
-    detach(slide.image);
-    if (Array.isArray(slide.media)) slide.media.forEach((m) => detach(m?.image));
-    if (Array.isArray(slide.items)) slide.items.forEach((i) => detach(i?.image));
-    detach(slide.left?.image);
-    detach(slide.right?.image);
-    if (Array.isArray(slide.pillars)) slide.pillars.forEach((p) => detach(p?.image));
+    walkSlideImages(slide, ({ image }) => {
+      if (image && typeof image === 'object' && image.assetId) {
+        delete image.assetId;
+        delete image.storage;
+      }
+    });
   });
 }
 
@@ -318,13 +271,15 @@ function materializeSharedDeck(slideArray, options = {}) {
   const updatedAt = Date.now();
   const storageKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`;
   const meta = options.meta && typeof options.meta === 'object' ? options.meta : {};
+  const explicitName = meta.name || meta.title || '';
   const payload = {
     version: 1,
     updatedAt,
     source: options.source || 'share',
     slides: sharedSlides,
     meta: {
-      name: meta.name || meta.title || deriveDeckName(sharedSlides),
+      name: explicitName || deriveDeckName(sharedSlides),
+      ...(explicitName ? { customName: true } : {}),
       updatedAt,
       deckId,
     },
@@ -353,9 +308,6 @@ function materializeSharedDeck(slideArray, options = {}) {
 function replaceUrlWithDeckId(deckId) {
   if (!window.history || typeof window.history.replaceState !== 'function') return;
   try {
-    // Rewrite the pathname too: staying on /s/<slug> made every reload
-    // re-match the share loader and mint a fresh localStorage copy each
-    // time, orphaning any edits made to the previous copy.
     const target = new URL('/deck.html', window.location.origin);
     target.hash = `deck=${encodeURIComponent(deckId)}`;
     window.history.replaceState({}, '', target.toString());
@@ -401,30 +353,22 @@ function loadPersistedDeck() {
   try {
     const key = getDeckStorageKey();
     const stored = localStorage.getItem(key);
-    if (!stored) {
-      return null;
-    }
+    if (!stored) return null;
     const payload = JSON.parse(stored);
-    if (!payload || typeof payload !== 'object') {
-      console.warn('[loadPersistedDeck] Invalid payload structure');
-      return null;
-    }
-    if (!Array.isArray(payload.slides)) {
-      console.warn('[loadPersistedDeck] payload.slides is not an array');
+    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.slides)) {
       return null;
     }
     if (payload.theme && typeof payload.theme === 'object') {
       applySharedThemeHook(payload.theme);
     }
 
-    // Validate loaded slides to catch corrupted localStorage data
     try {
       validateSlides(payload.slides);
     } catch (validationError) {
       console.warn('[loadPersistedDeck] Stored slides failed validation, backing up:', validationError);
-      // Returning null makes loadSlides persist a blank deck over this key —
-      // stash the original first so the user's data stays recoverable.
       stashCorruptDeck(key, stored);
+      showHudStatusHook('Recovered from a damaged local save (backup kept)', 'warning');
+      setTimeout(hideHudStatusHook, 3200);
       return null;
     }
 
@@ -436,65 +380,107 @@ function loadPersistedDeck() {
       const raw = localStorage.getItem(key);
       if (raw) stashCorruptDeck(key, raw);
       localStorage.removeItem(key);
+      showHudStatusHook('Recovered from a damaged local save', 'warning');
+      setTimeout(hideHudStatusHook, 3200);
     } catch {
-      // Ignore cleanup failure – nothing else we can do.
+      // Ignore cleanup failure
     }
     return null;
   }
 }
 
-// Outside DECK_STORAGE_PREFIX so the launcher shelf never lists it; the data
-// is recoverable from devtools if a user reports a vanished deck.
 function stashCorruptDeck(key, raw) {
   try {
-    localStorage.setItem(`slideomatic_corrupt_backup:${key}`, raw);
+    // Prune older corrupt backups so localStorage never fills up silently
+    const existingKeys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CORRUPT_BACKUP_PREFIX)) existingKeys.push(k);
+    }
+    while (existingKeys.length >= MAX_CORRUPT_BACKUPS) {
+      const drop = existingKeys.shift();
+      if (drop) localStorage.removeItem(drop);
+    }
+    localStorage.setItem(`${CORRUPT_BACKUP_PREFIX}${key}`, raw);
   } catch (error) {
     console.warn('Could not back up corrupt deck payload:', error);
   }
 }
 
 export function persistSlides(options = {}) {
-  const { suppressWarning = false, silent = false } = options;
+  const { suppressWarning = false, silent = false, customName } = options;
   if (!Array.isArray(slides)) return false;
 
-  // Path-loaded decks (guide, starter templates, plain /deck.html) have no
-  // local deck id, and loadSlides() never reads path-keyed overrides back —
-  // edits would survive the session but vanish on reload. Fork into a real
-  // local deck on the first edit so autosave means what it says, the deck
-  // shows up on the launcher shelf, and built-ins stay pristine.
-  if (!activeDeckId) {
-    const deckId = generateDeckId();
-    setActiveDeckId(deckId);
-    setDeckStorageKey(`${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`);
-    replaceUrlWithDeckId(deckId);
-  }
+  const needsNewId = !activeDeckId;
+  const targetDeckId = activeDeckId || generateDeckId();
+  const targetStorageKey = needsNewId
+    ? `${DECK_STORAGE_PREFIX}${encodeURIComponent(targetDeckId)}`
+    : getDeckStorageKey();
 
   if (!silent) {
     showSaveStatusHook('saving');
   }
 
   try {
+    // Preserve existing metadata (`starred`, custom renamed `name`, original `source`)
+    let existing = null;
+    try {
+      const raw = localStorage.getItem(targetStorageKey);
+      if (raw) existing = JSON.parse(raw);
+    } catch {
+      existing = null;
+    }
+
+    const prevMeta = existing?.meta && typeof existing.meta === 'object' ? existing.meta : {};
     const updatedAt = Date.now();
-    const source = `local:${activeDeckId}`;
-    const storageKey = getDeckStorageKey();
     const currentTheme = getCurrentThemeHook();
+
+    let resolvedName = deriveDeckName(slides);
+    let resolvedCustomFlag = Boolean(prevMeta.customName);
+
+    if (typeof customName === 'string' && customName.trim()) {
+      resolvedName = customName.trim();
+      resolvedCustomFlag = true;
+    } else if (customName === null) {
+      resolvedCustomFlag = false;
+    } else if (resolvedCustomFlag && prevMeta.name) {
+      resolvedName = prevMeta.name;
+    }
+
+    const nextMeta = {
+      ...prevMeta,
+      name: resolvedName,
+      updatedAt,
+      deckId: targetDeckId,
+    };
+    if (resolvedCustomFlag) {
+      nextMeta.customName = true;
+    } else {
+      delete nextMeta.customName;
+    }
+
     const payload = {
       version: 1,
       updatedAt,
-      source,
+      source: existing?.source || `local:${targetDeckId}`,
       slides,
-      meta: {
-        name: deriveDeckName(slides),
-        updatedAt,
-        deckId: activeDeckId ?? null,
-      },
+      meta: nextMeta,
     };
     if (currentTheme && typeof currentTheme === 'object') {
       payload.theme = currentTheme;
     }
-    localStorage.setItem(storageKey, JSON.stringify(payload));
+
+    localStorage.setItem(targetStorageKey, JSON.stringify(payload));
+
+    // Only commit the forked deck ID & URL AFTER localStorage.setItem succeeds!
+    if (needsNewId) {
+      setActiveDeckId(targetDeckId);
+      setDeckStorageKey(targetStorageKey);
+      replaceUrlWithDeckId(targetDeckId);
+    }
+
     setDeckPersistFailureNotified(false);
-    markDeckAsRecent();
+    markDeckAsRecent(targetDeckId);
     updateDeckNameDisplayHook();
 
     if (!silent) {
@@ -504,12 +490,13 @@ export function persistSlides(options = {}) {
     return true;
   } catch (error) {
     console.warn('Unable to persist deck edits to localStorage:', error);
+    showSaveStatusHook('error');
     if (!deckPersistFailureNotified && !suppressWarning) {
       try {
-        showHudStatusHook('⚠️ Unable to save edits locally', 'warning');
-        setTimeout(hideHudStatusHook, 2400);
+        showHudStatusHook('Could not save locally — browser storage may be full', 'warning');
+        setTimeout(hideHudStatusHook, 3200);
       } catch {
-        // HUD not available; ignore.
+        // HUD unavailable
       }
       setDeckPersistFailureNotified(true);
     }
@@ -534,72 +521,15 @@ export function generateDeckId() {
   return `deck-${Date.now().toString(36)}-${randomPart}`;
 }
 
-export function saveAsNewDeck() {
-  if (!Array.isArray(slides) || slides.length === 0) {
-    showHudStatusHook('⚠️ No slides to save', 'warning');
-    setTimeout(hideHudStatusHook, 2000);
-    return;
-  }
-
-  const newDeckId = generateDeckId();
-  const currentTheme = getCurrentThemeHook();
-  const payload = {
-    version: 1,
-    updatedAt: Date.now(),
-    source: `saved:${resolveSlidesPath()}`,
-    slides: slides.slice(),
-    meta: {
-      name: deriveDeckName(slides),
-      updatedAt: Date.now(),
-      deckId: newDeckId,
-    },
-  };
-  if (currentTheme && typeof currentTheme === 'object') {
-    payload.theme = currentTheme;
-  }
-
+function markDeckAsRecent(deckId = activeDeckId) {
+  if (!deckId) return;
   try {
-    const key = `${DECK_STORAGE_PREFIX}${encodeURIComponent(newDeckId)}`;
-    localStorage.setItem(key, JSON.stringify(payload));
-
-    // Verify the save actually persisted before navigating
-    const verification = localStorage.getItem(key);
-    if (!verification) {
-      throw new Error('Save appeared to succeed but data not found in storage');
-    }
-
-    showHudStatusHook('✓ Deck saved!', 'success');
-
-    setTimeout(() => {
-      const target = new URL(window.location.href);
-      target.searchParams.delete('slides');
-      target.searchParams.set('deck', newDeckId);
-      window.location.href = target.toString();
-    }, 800);
-  } catch (error) {
-    console.error('Failed to save deck:', error);
-    showHudStatusHook('⚠️ Unable to save. Storage may be full.', 'error');
-    setTimeout(hideHudStatusHook, 3000);
-  }
-}
-
-function markDeckAsRecent() {
-  if (!activeDeckId) return;
-  try {
-    localStorage.setItem(LAST_DECK_KEY, activeDeckId);
+    localStorage.setItem(LAST_DECK_KEY, deckId);
   } catch (error) {
     console.warn('Unable to record last deck ID:', error);
   }
 }
 
-/**
- * Decode a `?data=` parameter.
- * Supports two formats:
- *   - `gz.<base64url>` — gzip-compressed via CompressionStream
- *   - plain base64 (legacy)
- */
-// Cap decompressed `?data=` payloads so a gzip bomb can't exhaust memory.
-// Decks are <500KB compressed; 8MB decompressed leaves generous headroom.
 const MAX_DECODED_DATA_BYTES = 8 * 1024 * 1024;
 
 async function decodeDataParam(param) {
@@ -611,8 +541,6 @@ async function decodeDataParam(param) {
       bytes[i] = binary.charCodeAt(i);
     }
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-
-    // Read chunk-by-chunk and bail before a decompression bomb blows past the cap.
     const reader = stream.getReader();
     const chunks = [];
     let total = 0;
@@ -632,7 +560,6 @@ async function decodeDataParam(param) {
     return new TextDecoder().decode(concatUint8(chunks, total));
   }
 
-  // Legacy plain base64
   return decodeURIComponent(escape(atob(param)));
 }
 

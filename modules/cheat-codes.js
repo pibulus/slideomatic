@@ -8,12 +8,11 @@ import {
 import { generateAIImage } from './image-ai.js';
 import { collectImagePaths } from './image-utils.js';
 import { trapFocus } from './utils.js';
+import { iconSvg } from './icons.js';
+import { showHudStatus, hideHudStatus, hideToastById } from './hud.js';
 
-// KAZAM is the documented magic word: its letters (k, a, z, m) trigger no
-// keyboard shortcuts, so typing it never fires Overview or the drawer.
-// The old number codes stay alive for returning demon slayers.
 const CHEAT_CODES = ['kazam', '666', '696969'];
-const MAX_BUFFER = Math.max(...CHEAT_CODES.map(code => code.length));
+const MAX_BUFFER = Math.max(...CHEAT_CODES.map((code) => code.length));
 
 let buffer = '';
 let initialized = false;
@@ -24,11 +23,13 @@ let slideBtn;
 let deckBtn;
 let dictateBtn;
 let unlockedLabel;
+let footerEl;
+let optionsWrap;
+let replaceBlankCheckbox;
 let previousFocus = null;
-// Set when the console closes so a background image-gen loop stops making
-// Gemini calls for a deck the user has already dismissed.
-let imageGenAborted = false;
 let dictationSession = null;
+let isGenerating = false;
+let activeImageBatchId = 0;
 
 export function initCheatConsole() {
   if (initialized) return;
@@ -41,6 +42,9 @@ export function initCheatConsole() {
   deckBtn = /** @type {HTMLButtonElement|null} */ (root.querySelector('#cheat-console-deck'));
   dictateBtn = /** @type {HTMLButtonElement|null} */ (root.querySelector('#cheat-console-dictate'));
   unlockedLabel = root.querySelector('#cheat-console-unlocked');
+  footerEl = root.querySelector('#cheat-console-footer');
+  optionsWrap = root.querySelector('#cheat-console-options');
+  replaceBlankCheckbox = /** @type {HTMLInputElement|null} */ (root.querySelector('#cheat-replace-blank'));
   const closeButtons = root.querySelectorAll('[data-cheat-close]');
 
   if (!promptInput || !slideBtn || !deckBtn || !dictateBtn || closeButtons.length === 0) return;
@@ -77,16 +81,16 @@ function handleGlobalKey(event) {
   }
 
   const candidate = (buffer + event.key.toLowerCase()).slice(-MAX_BUFFER);
-  const isPrefix = CHEAT_CODES.some(code => code.startsWith(candidate));
+  const isPrefix = CHEAT_CODES.some((code) => code.startsWith(candidate));
   if (isPrefix) {
     event.preventDefault();
     event.stopPropagation();
   }
 
   buffer = candidate;
-  const hit = CHEAT_CODES.find(code => buffer.endsWith(code));
+  const hit = CHEAT_CODES.find((code) => buffer.endsWith(code));
   if (hit) {
-    showConsole(hit);
+    showConsole({ secretCode: hit });
     buffer = '';
     event.preventDefault();
     event.stopPropagation();
@@ -107,32 +111,56 @@ function isEditableTarget(target) {
 }
 
 function hasBlockingModal() {
-  return Boolean(!root?.classList.contains('is-open') && document.querySelector('.modal-base.is-open'));
+  return Boolean(
+    !root?.classList.contains('is-open') &&
+      document.querySelector('.modal-base.is-open, .slide-index.is-open, .image-modal.is-active')
+  );
 }
 
-// Touch path into the console — phones can't type kazam into thin air.
-// Reached from the help modal's AI row.
+function isUntouchedBlankDeck() {
+  const ctx = getVoiceAssistantContext();
+  const slides = ctx.getSlides?.() || [];
+  if (slides.length !== 1) return false;
+  const s = slides[0];
+  if (!s) return false;
+  const heading = (s.title || s.headline || '').trim();
+  const defaultHeadings = ['', 'Title Goes Here', 'Headline Goes Here', 'Your title here', 'Untitled Deck'];
+  return defaultHeadings.includes(heading);
+}
+
+// Normal entry point from Deck settings -> clean Draft Studio framing
 export function openCheatConsole() {
-  showConsole('kazam');
+  showConsole({ secretCode: null });
 }
 
-function showConsole(code) {
+function showConsole({ secretCode = null } = {}) {
   if (!root || !promptInput) return;
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   root.removeAttribute('inert');
   root.classList.add('is-open');
   root.setAttribute('aria-hidden', 'false');
   document.body.classList.add('cheat-console-open');
+
   if (unlockedLabel) {
-    unlockedLabel.textContent = `Cheat unlocked: ${code.toUpperCase()}`;
+    unlockedLabel.textContent = secretCode
+      ? `Cheat unlocked: ${secretCode.toUpperCase()}`
+      : 'Draft studio';
   }
-  setStatus(`Cheat "${code}" unlocked. Describe the idea and let Gemini cook.`, 'info');
+  if (footerEl) {
+    footerEl.hidden = !secretCode;
+  }
+  if (optionsWrap) {
+    optionsWrap.hidden = !isUntouchedBlankDeck();
+  }
+  setStatus(
+    secretCode ? `Magic word "${secretCode.toUpperCase()}" unlocked. Describe an idea below.` : '',
+    'info'
+  );
   promptInput.focus();
 }
 
 function hideConsole() {
   if (!root) return;
-  imageGenAborted = true;
   stopDictationSession();
   root.classList.remove('is-open');
   root.setAttribute('aria-hidden', 'true');
@@ -153,30 +181,34 @@ async function handleDictationToggle() {
   if (dictationSession) {
     const session = dictationSession;
     dictationSession = null;
-    dictateBtn.disabled = true;
-    dictateBtn.textContent = 'Wait';
-    setStatus('Cleaning up transcript...', 'info');
+    setDictationButtonState('processing');
+    setStatus('Cleaning up transcript…', 'info');
     session.stop();
     return;
   }
 
-  // No key gate: the Gemini proxy falls back to the shared server key, so
-  // dictation works out of the box just like deck/slide generation.
+  const token = { cancelled: false };
+  dictationSession = {
+    stop: () => {
+      token.cancelled = true;
+    },
+    token,
+  };
+
   try {
-    const token = { cancelled: false };
     setDictationButtonState('recording');
-    setStatus('Recording prompt. Tap Mic again to stop.', 'info');
+    setStatus('Recording prompt — tap Stop when finished.', 'info');
     const recorder = await startSpeechCapture({
       onStop: async (audioBlob) => {
         if (token.cancelled) return;
         try {
           setDictationButtonState('processing');
-          setStatus('Cleaning transcript...', 'info');
+          setStatus('Cleaning transcript…', 'info');
           const transcript = await transcribeSpeechToText(audioBlob);
           insertPromptText(transcript);
           setStatus('Transcript added.', 'success');
         } catch (error) {
-          setStatus(error?.message || 'That take got lost in the wires. Record it again', 'error');
+          setStatus(error?.message || 'That take got lost — record it again', 'error');
         } finally {
           dictationSession = null;
           setDictationButtonState('idle');
@@ -187,9 +219,13 @@ async function handleDictationToggle() {
         if (token.cancelled) return;
         dictationSession = null;
         setDictationButtonState('idle');
-        setStatus(error?.message || 'Recording hiccup. One more take', 'error');
+        setStatus(error?.message || 'Recording hiccup — try again', 'error');
       },
     });
+    if (token.cancelled) {
+      recorder.stop();
+      return;
+    }
     dictationSession = { stop: recorder.stop, token };
   } catch (error) {
     dictationSession = null;
@@ -211,7 +247,12 @@ function setDictationButtonState(state) {
   if (!dictateBtn) return;
   dictateBtn.classList.toggle('is-recording', state === 'recording');
   dictateBtn.disabled = state === 'processing';
-  dictateBtn.textContent = state === 'recording' ? 'Stop' : state === 'processing' ? 'Wait' : 'Mic';
+  dictateBtn.innerHTML =
+    state === 'recording'
+      ? '<span>Stop</span>'
+      : state === 'processing'
+        ? '<span>…</span>'
+        : iconSvg('mic', { size: 18 });
   dictateBtn.setAttribute(
     'aria-label',
     state === 'recording' ? 'Stop dictation' : 'Dictate prompt'
@@ -229,51 +270,59 @@ function insertPromptText(text) {
 }
 
 async function handleCheatAction(mode) {
-  if (!promptInput || !slideBtn || !deckBtn) return;
+  if (!promptInput || !slideBtn || !deckBtn || isGenerating) return;
   const prompt = promptInput.value.trim();
   if (!prompt) {
-    setStatus('Add a description first, then let Gemini cook', 'info');
+    setStatus('Describe an idea first, then pick a draft mode.', 'info');
     promptInput.focus();
     return;
   }
 
+  isGenerating = true;
   const triggerBtn = mode === 'slide' ? slideBtn : deckBtn;
   const otherBtn = mode === 'slide' ? deckBtn : slideBtn;
   triggerBtn.disabled = true;
   otherBtn.disabled = true;
-  triggerBtn.textContent = mode === 'slide' ? 'Cooking...' : 'Researching...';
+  triggerBtn.textContent = mode === 'slide' ? 'Drafting slide…' : 'Drafting deck…';
   setStatus('', 'info');
 
   try {
     if (mode === 'slide') {
       await generateSlideFromPrompt(prompt, { insert: true });
-      setStatus('✓ Slide injected after the current one.', 'success');
+      promptInput.value = '';
+      hideConsole();
     } else {
-      // generateDeckFromPrompt reports where it actually inserted — reading
-      // getCurrentIndex() before the long await pointed image generation at
-      // the wrong slides whenever the user navigated during generation.
-      const { slides, firstIndex } = await generateDeckFromPrompt(prompt, { insert: true, slideCount: 8 });
-      setStatus('✓ Mini deck added! Generating images...', 'success');
+      const replaceBlank = Boolean(
+        optionsWrap && !optionsWrap.hidden && replaceBlankCheckbox?.checked
+      );
+      const { slides, firstIndex } = await generateDeckFromPrompt(prompt, {
+        insert: true,
+        slideCount: 8,
+        replaceBlank,
+      });
+      promptInput.value = '';
+      hideConsole();
 
-      // Fire off image generation in the background for slides with empty image slots
       if (firstIndex != null) {
         generateImagesForNewSlides(slides, firstIndex);
       }
     }
   } catch (error) {
-    setStatus(error?.message || 'That one fizzled. Give it another go', 'error');
+    setStatus(error?.message || 'That draft fizzled — give it another go', 'error');
   } finally {
+    isGenerating = false;
     triggerBtn.disabled = false;
     otherBtn.disabled = false;
-    triggerBtn.textContent = mode === 'slide' ? 'Generate slide' : 'Generate starter deck';
+    slideBtn.textContent = 'Draft 1 slide';
+    deckBtn.textContent = 'Draft starter deck';
   }
 }
 
 async function generateImagesForNewSlides(slidesData, firstSlideIndex) {
+  const batchId = ++activeImageBatchId;
   const context = getVoiceAssistantContext();
   const allSlides = context.getSlides();
 
-  // Collect slides that have image placeholders without src
   const tasks = [];
   for (let i = 0; i < slidesData.length; i++) {
     const slideIndex = firstSlideIndex + i;
@@ -281,55 +330,82 @@ async function generateImagesForNewSlides(slidesData, firstSlideIndex) {
 
     const slide = allSlides[slideIndex];
     const imagePaths = collectImagePaths(slide);
+    const bodyText = Array.isArray(slide.body)
+      ? slide.body.filter((x) => typeof x === 'string').join(' ')
+      : (typeof slide.body === 'string' ? slide.body : '');
 
     for (let imgIdx = 0; imgIdx < imagePaths.length; imgIdx++) {
-      const { image } = imagePaths[imgIdx];
-      // Only generate for placeholders (has alt/search text but no src)
+      const { image, frameIndex } = imagePaths[imgIdx];
       if (image && !image.src && (image.alt || image.search)) {
-        tasks.push({ slideIndex, imageIndex: imgIdx, image });
+        tasks.push({
+          slideIndex,
+          frameIndex: frameIndex ?? 0,
+          imageIndex: imgIdx,
+          image,
+          slideHeadline: slide.headline || slide.title || '',
+          slideBody: bodyText,
+          slideType: slide.type || 'standard',
+        });
       }
     }
   }
 
-  if (!tasks.length) {
-    setStatus('✓ Mini deck added!', 'success');
-    return;
-  }
+  if (!tasks.length) return;
 
-  imageGenAborted = false;
-  let attempted = 0;
+  let completed = 0;
   let generated = 0;
-  for (const task of tasks) {
-    if (imageGenAborted) {
-      console.warn('Image generation aborted — console was closed.');
-      return;
-    }
-    try {
-      setStatus(`Generating image ${attempted + 1}/${tasks.length}...`, 'info');
-      const ok = await generateAIImage(null, {
-        slideIndex: task.slideIndex,
-        imageIndex: task.imageIndex,
-        context: {
+  let progressToastId = showHudStatus(`Rendering artwork 0/${tasks.length}…`, 'processing');
+
+  const updateProgressToast = () => {
+    if (batchId !== activeImageBatchId) return;
+    hideToastById(progressToastId);
+    progressToastId = showHudStatus(`Rendering artwork ${completed}/${tasks.length}…`, 'processing');
+  };
+
+  // Run with concurrency = 2 so the deck fills in briskly without hammering rate limits
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < tasks.length) {
+      if (batchId !== activeImageBatchId) return;
+      const task = tasks[cursor++];
+      try {
+        const ok = await generateAIImage(null, {
           slideIndex: task.slideIndex,
-          headline: task.image.alt || task.image.search || '',
-          body: '',
-          slideType: 'standard',
-        },
-        alt: task.image.alt || task.image.search || '',
-      });
-      if (ok) generated++;
-    } catch (error) {
-      console.warn(`Image generation failed for slide ${task.slideIndex}:`, error.message);
+          frameIndex: task.frameIndex,
+          imageIndex: task.imageIndex,
+          keepCurrentSlide: true,
+          silentToast: true,
+          context: {
+            slideIndex: task.slideIndex,
+            frameIndex: task.frameIndex,
+            headline: task.slideHeadline || task.image.alt || '',
+            body: task.slideBody,
+            slideType: task.slideType,
+          },
+          alt: task.image.alt || task.image.search || '',
+        });
+        if (ok) generated++;
+      } catch (error) {
+        console.warn(`Image generation failed for slide ${task.slideIndex}:`, error.message);
+      }
+      completed++;
+      if (completed < tasks.length) {
+        updateProgressToast();
+      }
     }
-    attempted++;
-  }
+  };
+
+  await Promise.all([worker(), worker()]);
+  hideToastById(progressToastId);
+
+  if (batchId !== activeImageBatchId) return;
 
   if (generated === tasks.length) {
-    setStatus(`✓ Done! ${generated} image${generated !== 1 ? 's' : ''} generated.`, 'success');
+    showHudStatus(`Artwork ready (${generated} slide${generated !== 1 ? 's' : ''})`, 'success');
+    setTimeout(hideHudStatus, 2200);
   } else if (generated > 0) {
-    setStatus(`✓ ${generated}/${tasks.length} images generated — retry the rest from the edit drawer.`, 'info');
-  } else {
-    setStatus('Images did not generate — retry from the edit drawer.', 'error');
+    showHudStatus(`${generated}/${tasks.length} artworks ready — retry the rest in Edit`, 'info');
+    setTimeout(hideHudStatus, 3200);
   }
 }
 

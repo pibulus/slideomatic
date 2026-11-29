@@ -1,7 +1,7 @@
 [
   {
     "type": "title",
-    "title": "Slideomatic Field Guide",
+    "title": "Slide-o-Matic Field Guide",
     "subtitle": "Make a useful deck fast. Keep the weird bits that help.",
     "media": [
       {
@@ -38,9 +38,9 @@
     "badge": "Start here",
     "headline": "This is the quick tour, not a rulebook",
     "body": [
-      "Slideomatic is for rough ideas, quick talks, client notes, band plans, class decks, launch rambles, and anything else that needs slides without the 42-button panic panel.",
-      "Move with **arrow keys** on desktop or swipe on touch screens. Press **E** to open the edit drawer and change the slide in front of you.",
-      "Everything starts local in your browser. Nothing needs an account. Export when you want a backup, share when you want another human to see it."
+      "Slide-o-Matic is for rough ideas, quick talks, client notes, band plans, class decks, launch rambles, and anything else that needs slides without a 42-button panic panel.",
+      "Move with **arrow keys** (or **Space**) on desktop, or swipe on touch screens. Press **E** to open the edit drawer and change the slide in front of the lens.",
+      "Everything starts local in the browser. Zero accounts. Export JSON for backups, or hit **Share** for a short hosted link."
     ]
   },
   {
@@ -50,19 +50,19 @@
     "pillars": [
       {
         "title": "Open",
-        "text": "Start with a blank deck or duplicate a guide/demo deck when you want training wheels."
+        "text": "Start blank or pick a starter template (The Pitch, The Talk, Show & Tell, The Weird One) from the home launcher."
       },
       {
         "title": "Edit",
-        "text": "Press **E**. Change the headline, body, layout, image, theme, or notes without leaving the deck."
+        "text": "Press **E** or double-click any text on stage. Tweak words, notes, vertical frames, layout, and images live."
       },
       {
         "title": "Add",
-        "text": "Use **Slide Type** in the drawer, pick a layout, then hit **Add Slide**. Keep going until the shape appears."
+        "text": "Hit **+** in the editor header to pick a visual layout wireframe — or draft a slide straight from one sentence."
       },
       {
         "title": "Ship",
-        "text": "Open **Deck** (or press **S**) for **Share**, **Download JSON**, and **Download PDF** when the deck is ready to leave the nest."
+        "text": "Hit **Share** on the bottom bar for a link, or press **S** for **Download JSON** and **Download PDF**."
       }
     ]
   },
@@ -71,18 +71,44 @@
     "badge": "The drawer",
     "headline": "Press **E** and the workbench slides in",
     "body": [
-      "The edit drawer has two faces. **Slide** edits the one in front of you. **Deck** holds everything that belongs to the whole thing: body weight, sharing, files, and the AI key.",
-      "**Content** edits the words. **Slide Type** swaps or adds layouts. **Images** handles uploads, replacements, and stock search. **Theme** sits at the top and switches styles (Default, Vaporwave, Slack, Gameboy) or saves your own. **Actions** covers duplicate, delete, JSON, and PDF."
+      "The drawer has two clear faces. **Slide (E)** edits the active slide or frame: Frame Bar, Content, Speaker Notes, visual Layout tiles, Images, Slide Actions, and live Advanced JSON.",
+      "**Deck (S)** holds everything for the whole presentation: Deck Name, Theme picker & custom palette saver, Body Type weight, Share & Export, and Draft Studio."
+    ]
+  },
+  {
+    "badge": "Vertical frames",
+    "frames": [
+      {
+        "type": "standard",
+        "headline": "Any slide can hold multiple vertical frames",
+        "body": [
+          "Use frames when a single topic has 2–4 beats: reveal a formula, add a chart, or compare before and after without spawning throwaway slides.",
+          "Press **↓** or scroll down to see Frame 2 of this guide card."
+        ],
+        "notes": "Down arrow / Space advances frames; Left/Right jumps between slides."
+      },
+      {
+        "type": "split",
+        "headline": "How frames behave",
+        "left": {
+          "headline": "Adding steps",
+          "body": "In the **Slide** tab (**E**), click **+ Next step** to clone the active frame for progressive reveals, or **+ Blank frame** for a fresh beat."
+        },
+        "right": {
+          "headline": "Presenting & exporting",
+          "body": "Press **Space** to walk every frame in order, or **← / →** to skip straight to neighboring slides. PDF export prints every frame cleanly."
+        }
+      }
     ]
   },
   {
     "type": "standard",
     "badge": "No fear edits",
-    "headline": "Autosave is on your side",
+    "headline": "Autosave and Undo have the back",
     "body": [
-      "Decks autosave to this browser as you work. If you close the tab and come back, your local draft should still be waiting.",
-      "Big change? Duplicate the slide first. Then wreck the copy with confidence.",
-      "For proper backup, download JSON. For humans who just need the deck, use **Share**. For print/email land, export **PDF**."
+      "Every edit auto-saves locally to the browser within a fraction of a second. Close the tab and come back — the draft is right on the shelf.",
+      "Press **⌘Z** (or **Ctrl+Z**) to undo up to 30 edits, and **⌘⇧Z** to redo. Big experiment? Hit **Duplicate** first.",
+      "Download **JSON** for a portable archive, use **Share** for a short hosted link, or export **PDF** for print and email."
     ]
   },
   {
@@ -91,18 +117,18 @@
     "headline": "Layouts are just starting shapes",
     "left": {
       "headline": "Pick the shape",
-      "body": "Standard for explaining, split for comparisons, quote for emphasis, gallery for visual rhythm, grid for lists or swatches, image for full-screen impact."
+      "body": "Standard for explaining, Split for comparisons, Quote for emphasis, Gallery for visual rhythm, Grid for cards or swatches, Graph for data plates, Image for full-screen impact."
     },
     "right": {
-      "headline": "Then make it yours",
-      "body": "Change the type later if the idea outgrows the slide. A deck is allowed to be a little alive while you build it."
+      "headline": "Switch without losing words",
+      "body": "Open **Layout** in the Slide tab and click any wireframe tile. Headlines, body copy, notes, and images carry over cleanly."
     }
   },
   {
     "type": "gallery",
     "badge": "Gallery",
     "headline": "Use pictures when words get tired",
-    "body": "Drag in your own images, paste from the clipboard, or search for free photos right inside the editor.",
+    "body": "Drag image files onto any slide, paste straight from the clipboard, search stock photos, or toggle cover/contain fit right in the editor.",
     "items": [
       {
         "image": {
@@ -134,7 +160,7 @@
     "type": "typeface",
     "badge": "Typeface flex",
     "headline": "Fonts change the temperature",
-    "body": "Use the drawer or JSON to change a slide's `font`. Keep it readable, but do not let readable become boring by accident.",
+    "body": "Edit specimens directly in the Slide tab or swap a slide's `font` in Advanced JSON. Keep it readable, never boring.",
     "samples": [
       {
         "font": "Space Grotesk, Inter, sans-serif",
@@ -153,7 +179,7 @@
   {
     "type": "image",
     "badge": "Image playground",
-    "caption": "Images can be uploaded, pasted, searched, replaced, or kept local-only until you export a JSON backup.",
+    "caption": "Images compress automatically on drop, paste, or upload so decks stay fast to share and export.",
     "image": {
       "src": "images/riotgrrl.webp",
       "alt": "Riot grrl collage",
@@ -165,9 +191,9 @@
     "badge": "Themes + tunes",
     "headline": "Shuffle the palette when the look gets stale",
     "body": [
-      "Hit **Shuffle theme** in the **Deck** drawer (**S**) or **Theme** section (**E**) until the colors click.",
-      "Open **Theme** in the edit drawer to pick a style (Default, Vaporwave, Slack, Gameboy) or save a custom look locally.",
-      "Need background music while presenting? Hit **R** (or the Radio button) for SomaFM stations."
+      "Press **T** anytime to shuffle colors within the current style.",
+      "Open **Deck (S)** to switch styles (Default, Vaporwave, Slack, Gameboy) or save a favorite palette locally.",
+      "Need background tunes while building or presenting? Press **R** (or tap Radio) for SomaFM streams."
     ],
     "image": {
       "src": "images/theme-chameleon.webp",
@@ -210,9 +236,9 @@
     "badge": "Shortcuts",
     "headline": "The keyboard is optional, but fast",
     "body": [
-      "**E** = edit drawer. **S** = deck settings. **O** = overview grid. **N** = speaker notes. **R** = radio.",
-      "**H** hides the bottom bar. **?** opens the shortcut list. Click the slide counter to go back to the top.",
-      "Double-click any text on a slide to jump straight into editing that field."
+      "**E** = edit slide. **S** = deck settings. **O** = overview grid. **I** (or click the slide counter) = jump list. **N** = speaker notes.",
+      "**↑ / ↓** = step vertical frames. **Space** = linear step through frames and slides. **T** = shuffle theme. **R** = radio. **⌘Z** = undo.",
+      "**H** hides the bottom bar cleanly (tap the corner Controls pill or press **H** again to bring it back). **?** opens the full shortcut card."
     ]
   },
   {
@@ -222,19 +248,19 @@
     "pillars": [
       {
         "title": "Local draft",
-        "text": "Fastest while building. Lives in this browser under `slideomatic_deck_overrides:*`."
+        "text": "Automatic while building. Every deck shows up on the home launcher shelf and remembers its starred state and custom name."
       },
       {
         "title": "Share link",
-        "text": "Best for text-light decks. Opening the link makes a local copy for the viewer."
+        "text": "Short hosted `/s/slug` links with optional passphrase lock. Viewers get their own local copy automatically."
       },
       {
         "title": "JSON",
-        "text": "Best backup. Keeps slides and theme together, and handles image-heavy decks better than a URL."
+        "text": "Portable archive. Keeps slides, frames, images, and theme in one readable file."
       },
       {
         "title": "PDF",
-        "text": "Best for email, print, and people who do not want to learn what JSON is today."
+        "text": "Full 1920×1080 landscape export, one page per slide or vertical frame, ready for print and email."
       }
     ]
   },
@@ -242,16 +268,16 @@
     "type": "quote",
     "badge": "Reminder",
     "quote": "Make the deck useful first. Make it gorgeous on pass two.",
-    "attribution": "Slideomatic"
+    "attribution": "Slide-o-Matic"
   },
   {
     "type": "standard",
     "badge": "Now go",
     "headline": "Treat this like a sketchbook with a share button",
     "body": [
-      "Duplicate this guide, tear it apart, swap in your own content, and see what breaks in a fun way.",
-      "Open the drawer with **E**, pick a slide type, start typing. The blank page is less scary once it has one bad sentence on it.",
-      "Keep it human. Keep it moving. Export before you get too attached."
+      "Open the drawer with **E**, tap **+** to add a layout or draft a slide, or click **+ Next step** to stack vertical frames.",
+      "Double-click any headline to rewrite it on stage. The blank page gets friendly the moment it has one rough sentence on it.",
+      "Keep it human. Keep it moving. Export before getting too precious."
     ]
   }
 ]

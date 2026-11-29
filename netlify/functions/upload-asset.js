@@ -128,7 +128,7 @@ export async function handler(event) {
       return {
         statusCode: 413,
         headers,
-        body: JSON.stringify({ error: 'Image exceeds 512KB limit' }),
+        body: JSON.stringify({ error: 'Image exceeds 500KB limit' }),
       };
     }
 

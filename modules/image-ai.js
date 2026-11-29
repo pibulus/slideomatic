@@ -1,9 +1,11 @@
 import { showHudStatus, hideHudStatus, hideToastById } from './hud.js';
-import { STORAGE_KEY_API } from './voice-modes.js';
+import { callGemini } from './voice-modes.js';
 import { getCurrentThemePath, getCurrentTheme } from './theme-manager.js';
-import { isOverview } from './state.js';
+import { isOverview, currentFrameIndex } from './state.js';
 import { replaceSlideAt } from './slide-actions.js';
 import { setActiveSlide } from './navigation.js';
+import { compressDataUrl } from './image-upload.js';
+import { openImageSearch } from './image-search-ui.js';
 import {
     extractSlideContext,
     updateSlideImage,
@@ -11,35 +13,16 @@ import {
 } from './image-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Image AI Module
+// Image AI Module (with automatic compression & stock search routing)
 // ═══════════════════════════════════════════════════════════════════════════
 
-// Route Gemini calls through our Netlify proxy so the SHARED app key stays
-// server-side. If the visitor pasted their own key, it's sent as `userKey` and
-// the proxy uses theirs instead. Returns the raw fetch Response so existing
-// callers keep using response.ok / response.json() unchanged.
-const GEMINI_PROXY_URL = '/.netlify/functions/gemini';
-function callGemini(model, payload, { signal } = {}) {
-    const userKey = localStorage.getItem(STORAGE_KEY_API) || undefined;
-    let passportToken = '';
-    try {
-        passportToken = (localStorage.getItem('softstack_passport_token') || '').trim();
-    } catch {
-        passportToken = '';
-    }
-    return fetch(GEMINI_PROXY_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(passportToken ? { Authorization: `Bearer ${passportToken}` } : {}),
-        },
-        signal,
-        body: JSON.stringify({ model, payload, userKey }),
-    });
+function extractErrorMessage(payload, status) {
+    if (!payload) return `API error: ${status}`;
+    if (typeof payload.error === 'string') return payload.error;
+    return payload.error?.message || `API error: ${status}`;
 }
 
 export async function askAIForImage(placeholderElement, imageConfig = {}) {
-    // Proxy supplies a shared server key fallback, so no early bail on empty.
     let context;
     if (imageConfig.context) {
         context = imageConfig.context;
@@ -50,9 +33,11 @@ export async function askAIForImage(placeholderElement, imageConfig = {}) {
         return;
     }
 
-    const { headline, body, slideType } = context;
+    const { headline, body, slideType, slideIndex, frameIndex } = context;
+    const targetSlideIndex = imageConfig.slideIndex !== undefined ? imageConfig.slideIndex : slideIndex;
+    const targetFrameIndex = imageConfig.frameIndex !== undefined ? imageConfig.frameIndex : (frameIndex ?? currentFrameIndex);
 
-    showHudStatus('Deciding...', 'info');
+    const decidingToast = showHudStatus('Picking best visual approach…', 'processing');
 
     try {
         const decisionPrompt = `You're helping find the perfect image for a presentation slide.
@@ -80,8 +65,9 @@ GENERATE`;
             {
                 contents: [{ parts: [{ text: decisionPrompt }] }],
                 generationConfig: {
-                    temperature: 0.7,
-                    maxOutputTokens: 100,
+                    temperature: 0.5,
+                    maxOutputTokens: 256,
+                    thinkingConfig: { thinkingBudget: 0 },
                 },
             },
             { signal: AbortSignal.timeout(30_000) }
@@ -89,36 +75,53 @@ GENERATE`;
 
         if (!response.ok) {
             const error = await response.json().catch(() => null);
-            throw new Error(error?.error?.message || `API error: ${response.status}`);
+            throw new Error(extractErrorMessage(error, response.status));
         }
 
-        const result = await response.json();
-        const decision = result.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        const result = await response.json().catch(() => null);
+        const decision = result?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
 
         if (!decision) {
             throw new Error('No decision returned from image service');
         }
 
-        if (decision.toUpperCase().startsWith('SEARCH:')) {
-            // A real photo beats a generated one — no more shipping
-            // people off to Google; just say so and let them drop a file in.
-            hideHudStatus();
-            showHudStatus('A real photo works best here — drop one in', 'info');
-            setTimeout(hideHudStatus, 3000);
-        } else if (decision.toUpperCase().includes('GENERATE')) {
-            const genToastId = showHudStatus('Generating image...', 'processing');
-            try {
-                await generateAIImage(placeholderElement, imageConfig);
-            } finally {
-                hideToastById(genToastId);
-            }
-        } else {
-            throw new Error('Unclear image decision returned');
-        }
+        hideToastById(decidingToast);
 
+        if (decision.toUpperCase().startsWith('SEARCH:')) {
+            const refinedQuery = decision.replace(/^SEARCH:\s*/i, '').trim().slice(0, 80);
+            openImageSearch({
+                slideIndex: targetSlideIndex,
+                imageIndex: imageConfig.imageIndex,
+                frameIndex: targetFrameIndex,
+                seedQuery: refinedQuery || headline || '',
+                onPick: placeholderElement
+                    ? (imageData) => {
+                        updateSlideImage(targetSlideIndex, imageData, placeholderElement);
+                        replaceSlideAt(targetSlideIndex, { focus: false });
+                        imageConfig.onSuccess?.();
+                    }
+                    : undefined,
+                onSuccess: imageConfig.onSuccess,
+            });
+            showHudStatus('A real photo fits best — pick one below', 'info');
+            setTimeout(hideHudStatus, 2600);
+        } else if (decision.toUpperCase().includes('GENERATE')) {
+            await generateAIImage(placeholderElement, {
+                ...imageConfig,
+                slideIndex: targetSlideIndex,
+                frameIndex: targetFrameIndex,
+            });
+        } else {
+            await generateAIImage(placeholderElement, {
+                ...imageConfig,
+                slideIndex: targetSlideIndex,
+                frameIndex: targetFrameIndex,
+            });
+        }
     } catch (error) {
+        hideToastById(decidingToast);
         console.error('Image decision failed:', error);
-        showHudStatus(error.message, 'error', {
+        showHudStatus(error.message || 'Image helper failed', 'error', {
             onRetry: () => askAIForImage(placeholderElement, imageConfig)
         });
         setTimeout(hideHudStatus, 6000);
@@ -126,20 +129,18 @@ GENERATE`;
 }
 
 export async function generateAIImage(placeholderElement, imageConfig = {}) {
-    // Proxy supplies a shared server key fallback, so no early bail on empty.
     let context;
     if (imageConfig.context) {
         context = imageConfig.context;
     } else if (placeholderElement) {
         context = extractSlideContext(placeholderElement);
     } else {
-        return;
+        return false;
     }
 
-    const { slideIndex, headline, body } = context;
-    // Use slideIndex from config if available (for edit drawer context)
+    const { slideIndex, frameIndex, headline, body } = context;
     const targetSlideIndex = imageConfig.slideIndex !== undefined ? imageConfig.slideIndex : slideIndex;
-    
+    const targetFrameIndex = imageConfig.frameIndex !== undefined ? imageConfig.frameIndex : (frameIndex ?? currentFrameIndex);
     const imageContext = imageConfig.alt || imageConfig.label || imageConfig.search || '';
 
     const rootStyles = getComputedStyle(document.documentElement);
@@ -150,14 +151,15 @@ export async function generateAIImage(placeholderElement, imageConfig = {}) {
     const themePath = getCurrentThemePath();
     const themeName = themePath?.split('/').pop()?.replace('.json', '') || 'default';
     const themeMoods = {
-        'vaporwave': 'dreamy, retro aesthetic, pink and cyan tones, nostalgic',
-        'slack': 'quirky, vibrant, playful, unconventional',
-        'gameboy': 'pixel art style, retro gaming, limited color palette',
-        'default': 'clean, professional, modern'
+        vaporwave: 'dreamy, retro aesthetic, pink and cyan tones, nostalgic',
+        slack: 'quirky, vibrant, playful, unconventional',
+        gameboy: 'pixel art style, retro gaming, limited color palette',
+        default: 'clean, editorial, tactile'
     };
     const themeMood = themeMoods[themeName] || themeMoods.default;
 
-    showHudStatus('Generating image...', 'info');
+    const silentToast = Boolean(imageConfig.silentToast);
+    const genToastId = silentToast ? null : showHudStatus('Rendering artwork…', 'processing');
 
     try {
         const prompt = `Create a dense, diagrammatic illustration for a presentation slide about: ${imageContext || headline}.
@@ -166,21 +168,18 @@ Slide context:
 ${headline ? `- Headline: ${headline}` : ''}
 ${body ? `- Content: ${body.substring(0, 300)}` : ''}
 
-VISUAL LANGUAGE — this is the important part:
-- It should read as an INFORMATION RICH DIAGRAM or schematic, not a decorative illustration.
-- Fill the frame with STRUCTURE: intersecting lines, nodal points, flow arrows, concentric rings, grids, axes, measurement ticks, exploded views, cross-sections, topological maps, or engineering callouts.
-- Include real GEOMETRY — circles, arcs, spirals, lattices, platonic solids, nomograms, or orbital traces.
-- If the slide is about numbers, show the numbers AS DATA: small printed digits, tabulated columns, axis labels, coordinate pairs, or tally marks arranged with intent.
-- Text and labels are WELCOME and encouraged — tiny annotations, legends, captions in a technical hand. Let the diagram look like it came from a field notebook or an observatory log.
-- Compose like an antique scientific plate crossed with a modern data visualisation: dense, ordered, slightly obsessive.
+VISUAL LANGUAGE:
+- Read as an INFORMATION RICH DIAGRAM or schematic, not decorative filler.
+- Fill the frame with STRUCTURE: intersecting lines, nodal points, flow arrows, concentric rings, grids, axes, measurement ticks, exploded views, cross-sections, or engineering callouts.
+- Include real GEOMETRY — circles, arcs, spirals, lattices, or orbital traces.
+- If the slide references numbers, show them AS DATA: small printed digits, tabulated columns, axis labels, or coordinate pairs.
+- Text and labels are welcome in a neat technical hand.
 
 STYLE:
 - Risograph print aesthetic: bold flat colour, visible grain, slight ink misregistration, screen-printed texture.
-- HYPER-SATURATED fluorescent inks at full intensity — never washed out, never pastel-muddy.
-- Palette drawn from: ${colorSurface}, ${colorSurfaceAlt}, ${colorAccent}, pushed to their most vivid versions.
-- High contrast against warm cream paper. ${themeMood}.
-
-The image should feel like a page torn from a very specific, very detailed working notebook — something that rewards a second look.`;
+- Vivid fluorescent inks at full intensity — never washed out.
+- Palette drawn from: ${colorSurface}, ${colorSurfaceAlt}, ${colorAccent}.
+- High contrast against warm cream paper. ${themeMood}.`;
 
         const response = await callGemini(
             'gemini-3.1-flash-image',
@@ -188,70 +187,71 @@ The image should feel like a page torn from a very specific, very detailed worki
                 contents: [{ parts: [{ text: prompt }] }],
                 generationConfig: {
                     responseModalities: ['Image'],
-                    imageConfig: {
-                        aspectRatio: '16:9'
-                    }
+                    imageConfig: { aspectRatio: '16:9' }
                 }
             },
             { signal: AbortSignal.timeout(60_000) }
         );
 
         if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.error?.message || `API error: ${response.status}`);
+            const error = await response.json().catch(() => null);
+            throw new Error(extractErrorMessage(error, response.status));
         }
 
-        const result = await response.json();
-        const imagePart = result.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
+        const result = await response.json().catch(() => null);
+        const imagePart = result?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
 
-        if (!imagePart || !imagePart.inlineData) {
-            throw new Error('No image data returned from API');
+        if (!imagePart?.inlineData) {
+            throw new Error('No image data returned');
         }
 
         const mimeType = imagePart.inlineData.mimeType || 'image/png';
-        const base64Data = `data:${mimeType};base64,${imagePart.inlineData.data}`;
+        const rawDataUrl = `data:${mimeType};base64,${imagePart.inlineData.data}`;
+        const slug = (imageContext || headline || 'plate')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 32) || 'plate';
+        const compressed = await compressDataUrl(rawDataUrl, `${slug}-${Date.now().toString(36)}.png`);
 
         const imageData = {
-            src: base64Data,
+            ...compressed,
             alt: imageContext || headline || 'Generated illustration',
-            originalFilename: 'generated-illustration.png',
-            generatedAt: Date.now()
+            generatedAt: Date.now(),
         };
 
         if (targetSlideIndex >= 0) {
             if (imageConfig.imageIndex !== undefined) {
-                // Update by index (Edit Drawer flow)
-                updateSlideImageByIndex(targetSlideIndex, imageConfig.imageIndex, imageData);
+                updateSlideImageByIndex(targetSlideIndex, imageConfig.imageIndex, imageData, targetFrameIndex);
             } else {
-                // Update by placeholder (Main View flow)
                 updateSlideImage(targetSlideIndex, imageData, placeholderElement);
             }
 
             replaceSlideAt(targetSlideIndex, { focus: false });
-            if (!isOverview) {
-                setActiveSlide(targetSlideIndex);
+            if (!isOverview && !imageConfig.keepCurrentSlide) {
+                setActiveSlide(targetSlideIndex, targetFrameIndex);
             }
-            
-            // If provided, call success callback (e.g. to refresh edit drawer)
-            if (imageConfig.onSuccess) {
-                imageConfig.onSuccess();
-            }
+            imageConfig.onSuccess?.();
         }
 
-        showHudStatus('✓ Image generated', 'success');
-        setTimeout(hideHudStatus, 2000);
+        if (genToastId) hideToastById(genToastId);
+        if (!silentToast) {
+            showHudStatus('Artwork ready', 'success');
+            setTimeout(hideHudStatus, 2000);
+        }
         return true;
-
     } catch (error) {
+        if (genToastId) hideToastById(genToastId);
         console.error('Image generation failed:', error);
-        showHudStatus(error.message, 'error');
-        setTimeout(hideHudStatus, 3000);
+        if (!silentToast) {
+            showHudStatus(error.message || 'Could not render artwork', 'error');
+            setTimeout(hideHudStatus, 3200);
+        }
         return false;
     }
 }
 
 export async function generateGraphVisualization(slide = {}, options = {}) {
-    // Proxy supplies a shared server key fallback, so no early bail on empty.
     const theme = typeof getCurrentTheme === 'function' ? getCurrentTheme() : null;
     const palette = theme
         ? [
@@ -272,7 +272,7 @@ export async function generateGraphVisualization(slide = {}, options = {}) {
     const slideFacts = summarizeSlideForGraph(slide);
 
     const prompt = `
-You are Slideomatic's risograph data visualiser. Create a single 16:9 infographic image that feels screen-printed, textural, and dense with information.
+You are Slide-o-Matic's risograph data visualiser. Create a single 16:9 infographic image that feels screen-printed, textural, and dense with information.
 
 Slide context:
 Title: ${headline}
@@ -281,14 +281,14 @@ ${slideFacts}
 
 ${paletteLine}
 
-Build a REAL chart, not an abstract mood piece. Choose the form that actually fits the data: bar, line, scatter, radial, heatmap, network, stacked, timeline, or comparison cards. Then make it generous with information:
+Build a REAL chart, not an abstract mood piece. Choose the form that actually fits the data: bar, line, scatter, radial, heatmap, network, stacked, timeline, or comparison cards.
 - Draw proper axes with tick marks and numeric labels.
-- Label the series, the units, and the key data points. Small type is fine — this should reward close reading.
-- If the slide names specific numbers, PLOT THEM. If it describes a sequence, show the sequence. If it describes a distribution, show the shape of the distribution.
+- Label the series, units, and key data points.
+- Plot any named numbers accurately.
 - Add small annotations, callout lines, and a legend where they help.
-- Fill the frame. Empty space in a data slide reads as unfinished, not as restraint.
+- Fill the frame cleanly.
 
-Style: chunky ink lines, halftone fills, visible grain, HYPER-SATURATED fluorescent riso inks at full intensity (never washed out). Technical, ordered, slightly obsessive — an observatory plate crossed with a modern data page. Include the title within the graphic. Avoid realistic photos and UI chrome. Output only an image.
+Style: chunky ink lines, halftone fills, visible grain, vivid fluorescent riso inks. Technical, ordered — an observatory plate crossed with a modern data page. Include the title within the graphic. Avoid realistic photos and UI chrome. Output only an image.
 `.trim();
 
     const response = await callGemini(
@@ -298,9 +298,7 @@ Style: chunky ink lines, halftone fills, visible grain, HYPER-SATURATED fluoresc
             generationConfig: {
                 temperature: options.temperature ?? 0.65,
                 responseModalities: ['Image'],
-                imageConfig: {
-                    aspectRatio: options.aspectRatio ?? '16:9',
-                },
+                imageConfig: { aspectRatio: options.aspectRatio ?? '16:9' },
             },
         },
         { signal: AbortSignal.timeout(60_000) }
@@ -308,21 +306,23 @@ Style: chunky ink lines, halftone fills, visible grain, HYPER-SATURATED fluoresc
 
     if (!response.ok) {
         const error = await response.json().catch(() => null);
-        throw new Error(error?.error?.message || `API error: ${response.status}`);
+        throw new Error(extractErrorMessage(error, response.status));
     }
 
-    const result = await response.json();
-    const imagePart = result.candidates?.[0]?.content?.parts?.find((part) => part.inlineData);
-    if (!imagePart || !imagePart.inlineData) {
-        throw new Error('No graph returned from Gemini');
+    const result = await response.json().catch(() => null);
+    const imagePart = result?.candidates?.[0]?.content?.parts?.find((part) => part.inlineData);
+    if (!imagePart?.inlineData) {
+        throw new Error('No chart returned');
     }
 
     const mimeType = imagePart.inlineData.mimeType || 'image/png';
-    const base64Data = `data:${mimeType};base64,${imagePart.inlineData.data}`;
+    const rawDataUrl = `data:${mimeType};base64,${imagePart.inlineData.data}`;
+    const compressed = await compressDataUrl(rawDataUrl, `graph-${Date.now().toString(36)}.png`);
 
     return {
-        src: base64Data,
-        alt: slide.description || slide.title || slide.headline || 'Generated graph',
+        ...compressed,
+        alt: slide.description || slide.title || slide.headline || 'Generated chart',
+        orientation: 'landscape',
     };
 }
 
@@ -331,28 +331,21 @@ function summarizeSlideForGraph(slide) {
     const lines = [];
     const textKeys = ['headline', 'subtitle', 'description', 'notes', 'goal', 'audience'];
     textKeys.forEach((key) => {
-        if (slide[key]) {
-            lines.push(`${key}: ${truncateText(slide[key])}`);
-        }
+        if (slide[key]) lines.push(`${key}: ${truncateText(slide[key])}`);
     });
 
     const listKeys = ['metrics', 'points', 'items', 'pillars', 'data', 'values', 'stats'];
     listKeys.forEach((key) => {
         const value = slide[key];
         if (Array.isArray(value) && value.length) {
-            const formatted = value
-                .slice(0, 6)
-                .map((item) => formatDataPoint(item))
-                .join(' | ');
+            const formatted = value.slice(0, 6).map((item) => formatDataPoint(item)).join(' | ');
             lines.push(`${key}: ${formatted}`);
         } else if (value && typeof value === 'object') {
             lines.push(`${key}: ${safeJson(value)}`);
         }
     });
 
-    if (slide.comparison) {
-        lines.push(`comparison: ${safeJson(slide.comparison)}`);
-    }
+    if (slide.comparison) lines.push(`comparison: ${safeJson(slide.comparison)}`);
 
     if (!lines.length) {
         return 'No explicit data list. Create a conceptual infographic based on the description.';

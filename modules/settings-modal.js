@@ -8,8 +8,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { STORAGE_KEY_API, getGeminiApiKey, callGemini } from './voice-modes.js';
-
 import { trapFocus, focusFirstElement } from './utils.js';
+import { iconSvg } from './icons.js';
 
 let previousFocus = null;
 let keydownHandler = null;
@@ -44,21 +44,21 @@ export function openSettingsModal() {
 
 export function closeSettingsModal() {
   const modal = document.getElementById('settings-modal');
-  if (modal) {
-    // Restore focus BEFORE hiding the modal
-    if (previousFocus && typeof previousFocus.focus === 'function') {
-      previousFocus.focus({ preventScroll: true });
-      previousFocus = null;
-    }
+  if (!modal || !modal.classList.contains('is-open')) return;
 
-    modal.classList.remove('is-open');
-    modal.setAttribute('aria-hidden', 'true');
-    modal.setAttribute('inert', '');
-    
-    if (keydownHandler) {
-      document.removeEventListener('keydown', keydownHandler);
-      keydownHandler = null;
-    }
+  // Restore focus BEFORE hiding the modal
+  if (previousFocus && typeof previousFocus.focus === 'function') {
+    previousFocus.focus({ preventScroll: true });
+    previousFocus = null;
+  }
+
+  modal.classList.remove('is-open');
+  modal.setAttribute('aria-hidden', 'true');
+  modal.setAttribute('inert', '');
+
+  if (keydownHandler) {
+    document.removeEventListener('keydown', keydownHandler);
+    keydownHandler = null;
   }
 }
 
@@ -130,7 +130,7 @@ async function testApiKey() {
   if (testBtn) {
     testBtn.disabled = true;
     testBtn.classList.add('is-loading');
-    testBtn.innerHTML = '<span class="loading-spinner"></span> Testing...';
+    testBtn.innerHTML = '<span class="btn-spinner"></span> Testing...';
   }
 
   showApiKeyStatus('info', 'Testing connection...');
@@ -159,8 +159,9 @@ async function testApiKey() {
         }, 2000);
       }
     } else {
-      const error = await response.json();
-      showApiKeyStatus('error', `Gemini rejected that key: ${error.error?.message || 'no details given'}`);
+      const error = await response.json().catch(() => null);
+      const errMsg = error?.error?.message || (typeof error?.error === 'string' ? error.error : null) || `HTTP ${response.status}`;
+      showApiKeyStatus('error', `Gemini rejected that key: ${errMsg}`);
       if (testBtn) {
         testBtn.classList.remove('is-loading');
         testBtn.innerHTML = 'Test Connection';
@@ -217,6 +218,7 @@ function syncApiKeyVisibilityToggle(isVisible) {
   if (!toggleBtn) return;
   toggleBtn.setAttribute('aria-pressed', String(isVisible));
   toggleBtn.setAttribute('aria-label', isVisible ? 'Hide Gemini API key' : 'Show Gemini API key');
+  toggleBtn.innerHTML = iconSvg(isVisible ? 'eyeOff' : 'eye', { size: 18 });
 }
 
 export function showApiKeyStatus(type, message) {

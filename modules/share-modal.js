@@ -3,33 +3,42 @@ import { getCurrentTheme } from './theme-manager.js';
 import { downloadDeck } from './slide-actions.js';
 import { deriveDeckName, trapFocus, focusFirstElement } from './utils.js';
 
-const SHARE_IMAGE_PLACEHOLDER_SRC = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675"><rect width="1200" height="675" fill="#fffdf7"/><rect x="36" y="36" width="1128" height="603" fill="none" stroke="#1e1714" stroke-width="18" stroke-dasharray="34 22"/><text x="600" y="318" text-anchor="middle" font-family="sans-serif" font-size="54" font-weight="700" fill="#1e1714">Image not included in share link</text><text x="600" y="392" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#5c524a">Download JSON backup for the full deck</text></svg>'
-)}`;
-
 let previousFocus = null;
 let keydownHandler = null;
+let statusHideTimer = null;
+let activeShareController = null;
+let openShareModalFn = () => {};
+
+// Cache the most recent generated link for the exact slide+theme+options signature
+let lastShareSignature = '';
+let lastShareResult = null;
+
+export function openShareModal() {
+  openShareModalFn();
+}
 
 export function initShareModal() {
   const shareBtn = document.getElementById('share-deck-btn');
   const shareModal = document.getElementById('share-modal');
   const closeBtn = document.getElementById('share-modal-close');
   const backdrop = shareModal?.querySelector('.share-modal__backdrop');
-  const copyBtn = document.getElementById('share-copy-btn');
-  const urlInput = /** @type {HTMLInputElement} */ (document.getElementById('share-url-input'));
+  const copyBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('share-copy-btn'));
+  const nativeBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('share-native-btn'));
+  const urlInput = /** @type {HTMLInputElement|null} */ (document.getElementById('share-url-input'));
   const statusDiv = document.getElementById('share-status');
-  const generateBtn = document.getElementById('share-generate-btn');
+  const generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('share-generate-btn'));
   const exportJsonBtn = document.getElementById('share-export-json-btn');
   const details = document.getElementById('share-details');
   const slugInput = /** @type {HTMLInputElement|null} */ (document.getElementById('share-slug-input'));
   const passwordInput = /** @type {HTMLInputElement|null} */ (document.getElementById('share-password-input'));
 
-  if (!shareBtn || !shareModal) return;
+  if (!shareModal) return;
 
-  shareBtn.addEventListener('click', async () => {
-    await openShareModal();
-  });
+  if (nativeBtn) {
+    nativeBtn.hidden = typeof navigator === 'undefined' || typeof navigator.share !== 'function';
+  }
 
+  shareBtn?.addEventListener('click', () => openModal());
   closeBtn?.addEventListener('click', closeShareModal);
   backdrop?.addEventListener('click', closeShareModal);
 
@@ -50,7 +59,8 @@ export function initShareModal() {
     if (urlInput && urlInput.value) {
       urlInput.value = '';
       if (copyBtn) copyBtn.disabled = true;
-      showShareStatus('Options updated — click Regenerate link to apply.', 'loading');
+      if (nativeBtn) nativeBtn.disabled = true;
+      showShareStatus('Options changed — click Generate link to apply.', 'loading');
     }
   };
   slugInput?.addEventListener('input', handleOptionInput);
@@ -58,44 +68,77 @@ export function initShareModal() {
 
   exportJsonBtn?.addEventListener('click', () => {
     downloadDeck();
-    showShareStatus('JSON backup downloaded.', 'success');
-    setTimeout(() => hideShareStatus(), 1800);
+    showShareStatus('JSON backup downloaded.', 'success', 2000);
   });
 
   copyBtn?.addEventListener('click', async () => {
-    if (urlInput?.value) {
-      if (navigator.share) {
-        try {
-          await navigator.share({
-            title: deriveDeckName(slides),
-            text: 'Slide-o-Matic deck',
-            url: urlInput.value,
-          });
-        } catch (error) {
-          if (error?.name !== 'AbortError') {
-            await copyShareUrl();
-          }
-        }
-        return;
-      }
+    await copyShareUrl();
+  });
 
-      await copyShareUrl();
+  nativeBtn?.addEventListener('click', async () => {
+    if (!urlInput?.value || typeof navigator.share !== 'function') return;
+    try {
+      await navigator.share({
+        title: deriveDeckName(slides),
+        text: 'Slide-o-Matic deck',
+        url: urlInput.value,
+      });
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        await copyShareUrl();
+      }
     }
   });
 
-  function showShareStatus(message, type) {
+  function showShareStatus(message, type, autoHideMs = 0) {
     if (!statusDiv) return;
+    if (statusHideTimer) {
+      clearTimeout(statusHideTimer);
+      statusHideTimer = null;
+    }
     statusDiv.textContent = message;
     statusDiv.className = `share-modal__status is-visible is-${type}`;
+    if (autoHideMs > 0) {
+      statusHideTimer = window.setTimeout(() => hideShareStatus(), autoHideMs);
+    }
   }
 
   function hideShareStatus() {
+    if (statusHideTimer) {
+      clearTimeout(statusHideTimer);
+      statusHideTimer = null;
+    }
     if (!statusDiv) return;
     statusDiv.className = 'share-modal__status';
     statusDiv.textContent = '';
   }
 
-  async function openShareModal() {
+  function computeDeckSignature() {
+    const slug = (slugInput?.value || '').trim();
+    const pw = (passwordInput?.value || '').trim();
+    return `${JSON.stringify(slides)}|${JSON.stringify(getCurrentTheme() || '')}|${slug}|${pw}`;
+  }
+
+  function syncPassportSlugHint() {
+    let hasPassport = false;
+    try {
+      hasPassport = Boolean((localStorage.getItem('softstack_passport_token') || '').trim());
+    } catch {
+      hasPassport = false;
+    }
+    const slugLabel = slugInput?.closest('.share-modal__option-field');
+    if (slugLabel) {
+      slugLabel.dataset.passport = hasPassport ? 'true' : 'false';
+      const hint = slugLabel.querySelector('small');
+      if (hint) {
+        hint.textContent = hasPassport
+          ? 'Passport active — custom slug & permanent link unlocked.'
+          : 'Requires Sovereign Passport token; leave blank for an instant short link.';
+      }
+    }
+  }
+
+  function openModal() {
     previousFocus = document.activeElement;
     shareModal.removeAttribute('inert');
     shareModal.classList.add('is-open');
@@ -104,6 +147,8 @@ export function initShareModal() {
     if (keydownHandler) document.removeEventListener('keydown', keydownHandler);
     keydownHandler = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         closeShareModal();
       } else if (e.key === 'Tab') {
         trapFocus(e, shareModal);
@@ -111,14 +156,32 @@ export function initShareModal() {
     };
     document.addEventListener('keydown', keydownHandler);
 
-    resetShareModalState();
-    showShareStatus('Generating share link...', 'loading');
+    syncPassportSlugHint();
+
+    // Reuse cached link if deck & options haven't changed; otherwise wait for
+    // explicit user click so passphrase/options can be configured BEFORE uploading.
+    const currentSig = computeDeckSignature();
+    if (lastShareResult && lastShareSignature === currentSig) {
+      if (urlInput) urlInput.value = lastShareResult.url;
+      if (copyBtn) copyBtn.disabled = false;
+      if (nativeBtn) nativeBtn.disabled = false;
+      if (generateBtn) generateBtn.textContent = 'Regenerate link';
+      updateShareDetails(lastShareResult);
+      hideShareStatus();
+    } else {
+      resetShareModalState();
+    }
 
     focusFirstElement(shareModal);
-    await generateLink();
   }
 
+  openShareModalFn = openModal;
+
   function closeShareModal() {
+    if (activeShareController) {
+      activeShareController.abort();
+      activeShareController = null;
+    }
     if (previousFocus && typeof previousFocus.focus === 'function') {
       previousFocus.focus({ preventScroll: true });
       previousFocus = null;
@@ -143,31 +206,31 @@ export function initShareModal() {
     const optionsDetails = /** @type {HTMLDetailsElement|null} */ (document.getElementById('share-options-details'));
     if (optionsDetails) optionsDetails.open = false;
     updateShareDetails(null);
-    if (copyBtn) {
-      copyBtn.textContent = navigator.share ? 'Share' : 'Copy';
-      copyBtn.disabled = true;
-    }
-    if (generateBtn) {
-      generateBtn.textContent = 'Generate link';
-    }
+    hideShareStatus();
+    if (copyBtn) copyBtn.disabled = true;
+    if (nativeBtn) nativeBtn.disabled = true;
+    if (generateBtn) generateBtn.textContent = 'Generate link';
   }
 
   async function generateLink() {
     if (generateBtn?.getAttribute('data-loading') === 'true') return;
     generateBtn?.setAttribute('data-loading', 'true');
-    showShareStatus('Generating share link\u2026', 'loading');
+    showShareStatus('Creating share link…', 'loading');
     try {
       const result = await buildShareUrl();
       if (!shareModal.classList.contains('is-open')) return;
+      lastShareSignature = computeDeckSignature();
+      lastShareResult = result;
       if (urlInput) urlInput.value = result.url;
       updateShareDetails(result);
       if (copyBtn) copyBtn.disabled = false;
+      if (nativeBtn) nativeBtn.disabled = false;
       if (generateBtn) generateBtn.textContent = 'Regenerate link';
       showShareStatus(
-        result.mode === 'server' ? '\u2713 Short share link ready!' : '\u2713 Fallback share link ready!',
-        'success'
+        result.mode === 'server' ? 'Short share link ready' : 'URL share link ready',
+        'success',
+        3000
       );
-      setTimeout(() => hideShareStatus(), 3000);
     } catch (error) {
       if (!shareModal.classList.contains('is-open')) return;
       console.error('Share failed:', error);
@@ -180,12 +243,26 @@ export function initShareModal() {
   async function copyShareUrl() {
     if (!urlInput?.value) return;
     try {
-      await navigator.clipboard.writeText(urlInput.value);
-      showShareStatus('\u2713 Link copied to clipboard!', 'success');
-      setTimeout(() => hideShareStatus(), 2000);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlInput.value);
+        showShareStatus('Link copied to clipboard', 'success', 2000);
+        return;
+      }
     } catch {
+      // Fall through to legacy selection copy
+    }
+    try {
+      urlInput.focus();
       urlInput.select();
-      showShareStatus('Could not copy automatically. The link is selected for manual copy.', 'error');
+      urlInput.setSelectionRange(0, 99999);
+      const ok = document.execCommand('copy');
+      showShareStatus(
+        ok ? 'Link copied to clipboard' : 'Link selected — press Cmd/Ctrl+C to copy.',
+        ok ? 'success' : 'error',
+        ok ? 2000 : 0
+      );
+    } catch {
+      showShareStatus('Select and copy the link above.', 'error');
     }
   }
 
@@ -198,22 +275,26 @@ export function initShareModal() {
       return;
     }
     details.hidden = false;
-    details.classList.toggle('is-warning', result.mode === 'client' && (result.strippedCount > 0 || result.fallbackReason));
+    const failedImgs = result.optimization?.failedCount || 0;
+    const hasWarn = failedImgs > 0 || (result.mode === 'client' && (result.strippedCount > 0 || result.fallbackReason));
+    details.classList.toggle('is-warning', Boolean(hasWarn));
+
     if (result.mode === 'server') {
       const bytes = result.bytes ? ` Stored deck: ${formatShareBytes(result.bytes)}.` : '';
       const lockNote = result.passwordProtected ? ' Locked with passphrase.' : '';
-      const permNote = result.permanent ? ' Permanent Passport link.' : '';
-      details.textContent = `Short hosted link ready.${bytes}${lockNote}${permNote} Opening it loads a local copy. JSON backup keeps a full offline copy too.`;
+      const permNote = result.permanent ? ' Permanent Passport link.' : ' Active for 90 days.';
+      const imgWarn = failedImgs > 0
+        ? ` ${failedImgs} image${failedImgs === 1 ? '' : 's'} could not be optimized — download JSON backup for a full copy.`
+        : '';
+      details.textContent = `Short hosted link ready.${bytes}${lockNote}${permNote}${imgWarn}`;
       return;
     }
     if (result.strippedCount > 0) {
       const plural = result.strippedCount === 1 ? 'image was' : 'images were';
-      details.textContent = `Using fallback URL link. ${result.strippedCount} inline ${plural} replaced with placeholders. Download JSON backup to keep the full deck.`;
+      details.textContent = `Offline URL link (${result.strippedCount} inline ${plural} omitted). Download JSON backup for a full copy with images.`;
       return;
     }
-    details.textContent = result.fallbackReason
-      ? 'Using fallback URL link. JSON backup keeps a full offline copy too.'
-      : 'URL link is ready. JSON backup keeps a full offline copy too.';
+    details.textContent = 'Offline URL link ready. Download JSON backup to keep a full archive.';
   }
 
   async function buildShareUrl() {
@@ -258,7 +339,7 @@ export function initShareModal() {
       throw new Error('Custom links and passphrase locks require hosted sharing.');
     }
 
-    return buildClientShareUrl(payload, 'Hosted sharing skipped on static local server');
+    return buildClientShareUrl(payload, 'Hosted sharing unavailable on local static server');
   }
 
   function shouldAttemptHostedShare() {
@@ -273,7 +354,9 @@ export function initShareModal() {
   }
 
   async function buildServerShareUrl(payload, passportToken = '') {
+    if (activeShareController) activeShareController.abort();
     const controller = new AbortController();
+    activeShareController = controller;
     const timeoutId = window.setTimeout(() => controller.abort(), 15000);
     let response;
     let body = null;
@@ -292,17 +375,18 @@ export function initShareModal() {
       });
     } catch (error) {
       if (error?.name === 'AbortError') {
-        throw new Error('Share service timed out');
+        throw new Error('Share request timed out');
       }
       throw new Error(error?.message || 'Share service unavailable');
     } finally {
       window.clearTimeout(timeoutId);
+      if (activeShareController === controller) activeShareController = null;
     }
 
     try {
       body = await response.json();
     } catch {
-      // Non-JSON responses happen under plain static servers.
+      // Non-JSON body
     }
 
     if (!response.ok) {
@@ -328,9 +412,6 @@ export function initShareModal() {
   }
 
   async function buildClientShareUrl(payload, fallbackReason = '') {
-    // Strip inline images to keep the URL manageable.
-    // Slides with data-URL images would bloat the payload beyond URL limits.
-    // Never include passportToken, customSlug, or meta.password in the client URL payload.
     const { slides: cleanSlides, strippedCount } = stripDataUrls(payload.slides);
     const clientPayload = {
       slides: cleanSlides,
@@ -344,17 +425,12 @@ export function initShareModal() {
     const json = JSON.stringify(clientPayload);
     const encoded = await compressAndEncode(json);
 
-    // Anchor to /deck.html explicitly — generating from an /s/<slug> page
-    // would otherwise produce /s/<slug>?data=… links where the stale hosted
-    // share wins over the fresh ?data= payload on load.
     const url = new URL('/deck.html', window.location.origin);
     url.searchParams.set('data', encoded);
 
-    // Check URL length — most browsers support ~2MB but proxies/servers cap at ~8KB
-    if (url.toString().length > 100_000) {
-      throw new Error(
-        'Deck is too large to share via URL. Download a JSON backup instead.'
-      );
+    // Keep fallback URL links under 12KB so proxies, chat apps, and CDN edges never reject them
+    if (url.toString().length > 12_000) {
+      throw new Error('Deck is too large for an offline URL link — download a JSON backup instead.');
     }
 
     return {
@@ -373,26 +449,21 @@ export function initShareModal() {
   }
 
   /**
-   * Strip large data-URL images from slides so the share payload stays small.
-   * Replaces `image.src` values that start with `data:` with a tiny placeholder
-   * so the recipient deck still validates and opens.
+   * Clear inline data: URLs to empty strings so recipient placeholders work cleanly
+   * and re-sharing never trips server decodeDataUrl on svg+xml placeholders.
    */
   function stripDataUrls(slideArray) {
     let strippedCount = 0;
     const cleanSlides = JSON.parse(JSON.stringify(slideArray, (key, value) => {
-      if (key === 'src' && typeof value === 'string' && value.startsWith('data:')) {
+      if ((key === 'src' || key === 'imageData') && typeof value === 'string' && value.startsWith('data:')) {
         strippedCount += 1;
-        return SHARE_IMAGE_PLACEHOLDER_SRC;
+        return '';
       }
       return value;
     }));
     return { slides: cleanSlides, strippedCount };
   }
 
-  /**
-   * Compress JSON string with gzip via CompressionStream, then base64url-encode.
-   * Falls back to plain base64 if CompressionStream is unavailable.
-   */
   async function compressAndEncode(jsonString) {
     if (typeof CompressionStream !== 'undefined') {
       try {
@@ -406,7 +477,6 @@ export function initShareModal() {
       }
     }
 
-    // Fallback: plain base64 (no compression prefix)
     return btoa(unescape(encodeURIComponent(jsonString)));
   }
 
@@ -416,7 +486,6 @@ export function initShareModal() {
     for (let i = 0; i < bytes.length; i++) {
       binary += String.fromCharCode(bytes[i]);
     }
-    // Use URL-safe base64 (no +/= characters that break URL params)
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 }

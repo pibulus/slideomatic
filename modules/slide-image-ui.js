@@ -1,20 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Image Manager Module
-// ═══════════════════════════════════════════════════════════════════════════
-//
-// Centralizes all slide image management logic.
-// - Collects image references from slide structures
-// - Builds the edit drawer image manager UI
-// - Provides pure helpers for removing/reordering images
-// - Sets up drag/drop and remove button behaviors
-//
-// Dependencies: utils.js (formatting helpers), base64-tokens.js (optional metadata)
-// Used by: edit-drawer.js, main.js
-//
+// Image Manager Module (Edit Drawer Image UI + Reorder + Fit + AI)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { formatBytes, escapeHtml, deepClone } from './utils.js';
 import { collectImagePaths, collectSlideImages, getContainerAtPath } from './image-utils.js';
+import { iconSvg } from './icons.js';
 
 function cloneSlide(slide) {
   return deepClone(slide);
@@ -26,15 +16,25 @@ function removeImageByIndex(imageIndex, slide) {
   const updatedSlide = cloneSlide(slide);
   const imagePaths = collectImagePaths(updatedSlide);
   const target = imagePaths[imageIndex];
-  if (!target) {
-    console.warn('Image index out of bounds');
-    return updatedSlide;
+  if (!target) return updatedSlide;
+
+  // If removing the image inside an otherwise empty gallery/grid/media item, splice out the orphan item
+  if (
+    target.path.length === 3 &&
+    (target.path[0] === 'items' || target.path[0] === 'media') &&
+    typeof target.path[1] === 'number' &&
+    target.path[2] === 'image'
+  ) {
+    const arr = updatedSlide[target.path[0]];
+    const item = arr?.[target.path[1]];
+    if (item && !item.title && !item.label && !item.copy && !item.description && !item.body) {
+      arr.splice(target.path[1], 1);
+      return updatedSlide;
+    }
   }
 
   const location = getContainerAtPath(updatedSlide, target.path);
-  if (!location) {
-    return updatedSlide;
-  }
+  if (!location) return updatedSlide;
 
   if (Array.isArray(location.container) && typeof location.key === 'number') {
     location.container.splice(location.key, 1);
@@ -47,20 +47,14 @@ function removeImageByIndex(imageIndex, slide) {
 
 function replaceImageByIndex(imageIndex, slide) {
   if (!slide) return slide;
-
   const updatedSlide = cloneSlide(slide);
   const imagePaths = collectImagePaths(updatedSlide);
   const target = imagePaths[imageIndex];
-  if (!target || !target.image) {
-    console.warn('Image index out of bounds');
-    return updatedSlide;
-  }
+  if (!target || !target.image) return updatedSlide;
 
-  // Clear src but keep the image object with its alt/label/search text
   target.image.src = '';
   delete target.image.originalFilename;
   delete target.image.compressedSize;
-
   return updatedSlide;
 }
 
@@ -71,8 +65,7 @@ function setImageAtPath(slide, path, image) {
 }
 
 function reorderSlideImages(fromIndex, toIndex, slide) {
-  if (!slide) return slide;
-  if (fromIndex === toIndex) return slide;
+  if (!slide || fromIndex === toIndex) return slide;
 
   const updatedSlide = cloneSlide(slide);
   const imagePaths = collectImagePaths(updatedSlide);
@@ -83,18 +76,46 @@ function reorderSlideImages(fromIndex, toIndex, slide) {
     fromIndex >= imagePaths.length ||
     toIndex >= imagePaths.length
   ) {
-    console.warn('Image reorder indexes out of bounds');
     return updatedSlide;
   }
 
   const fromEntry = imagePaths[fromIndex];
   const toEntry = imagePaths[toIndex];
+
+  // When both images live in the same parent array (items / media / pillars),
+  // swap the whole entries so captions/labels stay attached to their photo!
+  if (
+    fromEntry.path.length === 3 &&
+    toEntry.path.length === 3 &&
+    fromEntry.path[0] === toEntry.path[0] &&
+    typeof fromEntry.path[1] === 'number' &&
+    typeof toEntry.path[1] === 'number' &&
+    Array.isArray(updatedSlide[fromEntry.path[0]])
+  ) {
+    const arr = updatedSlide[fromEntry.path[0]];
+    const [moved] = arr.splice(fromEntry.path[1], 1);
+    arr.splice(toEntry.path[1], 0, moved);
+    return updatedSlide;
+  }
+
+  // Otherwise (e.g. split left/right), swap the image objects cleanly
   const fromImage = fromEntry.image;
   const toImage = toEntry.image;
-
   setImageAtPath(updatedSlide, fromEntry.path, toImage);
   setImageAtPath(updatedSlide, toEntry.path, fromImage);
 
+  return updatedSlide;
+}
+
+function toggleImageFitByIndex(imageIndex, slide) {
+  if (!slide) return slide;
+  const updatedSlide = cloneSlide(slide);
+  const imagePaths = collectImagePaths(updatedSlide);
+  const target = imagePaths[imageIndex];
+  if (!target || !target.image) return updatedSlide;
+
+  const currentFit = target.image.objectFit || 'cover';
+  target.image.objectFit = currentFit === 'contain' ? 'cover' : 'contain';
   return updatedSlide;
 }
 
@@ -102,17 +123,14 @@ function canAddMoreImages(slide) {
   if (!slide) return true;
   const type = slide.type || 'standard';
 
-  if (type === 'standard' || type === 'intro' || type === 'big-number' || type === 'quote') {
-    // Single image types
+  if (type === 'standard' || type === 'intro' || type === 'big-number' || type === 'quote' || type === 'image' || type === 'graph') {
     return !slide.image || !slide.image.src;
-  } else if (type === 'split') {
-    // Two images max
-    const hasLeft = slide.left?.image?.src;
-    const hasRight = slide.right?.image?.src;
+  }
+  if (type === 'split') {
+    const hasLeft = Boolean(slide.left?.image?.src);
+    const hasRight = Boolean(slide.right?.image?.src);
     return !(hasLeft && hasRight);
   }
-  
-  // Arrays (gallery, grid, pillars, title) are effectively unlimited
   return true;
 }
 
@@ -121,42 +139,42 @@ function buildImageManager(slide) {
   const canAdd = canAddMoreImages(slide);
   let html = '';
 
-  // Always wrap in a container that can serve as a drop target
   html += '<div class="edit-drawer__image-manager" id="image-manager-dropzone">';
 
   if (images.length > 0) {
     html += '<div class="edit-drawer__image-list">';
 
     images.forEach((img, index) => {
-      const filename = img.originalFilename || img.src?.split('/').pop() || 'image';
+      const filename = img.originalFilename || img.src?.split('/').pop()?.split('?')[0] || 'image';
       const isBase64 = img.src?.startsWith('data:');
       const isEmpty = !img.src;
       const size = img.compressedSize ? ` (${formatBytes(img.compressedSize)})` : '';
       const displayName = isBase64 ? `${filename}${size}` : filename;
       const altText = img.alt || img.label || img.search || '';
-      const statusIcon = isEmpty ? '⚪' : '📷';
+      const currentFit = img.objectFit === 'contain' ? 'contain' : 'cover';
 
       html += `
         <div class="edit-drawer__image-item" draggable="true" data-image-index="${index}">
-          <span class="edit-drawer__image-icon" aria-hidden="true">${statusIcon}</span>
+          <span class="edit-drawer__image-icon" aria-hidden="true">${iconSvg('image', { size: 16 })}</span>
           <div class="edit-drawer__image-details">
             <input
               type="text"
               class="edit-drawer__image-alt-input"
               data-image-index="${index}"
               value="${escapeHtml(altText)}"
-              placeholder="${isEmpty ? 'Describe the image' : 'Image caption / alt text'}"
-              title="${isEmpty ? 'Describe the image to search for a match' : 'Image caption / alt text'}"
+              placeholder="${isEmpty ? 'Describe the image' : 'Alt text / description'}"
               aria-label="Image ${index + 1} description"
             />
-            ${!isEmpty ? `<span class="edit-drawer__image-filename">${escapeHtml(displayName)}</span>` : ''}
+            ${!isEmpty ? `<span class="edit-drawer__image-filename">${escapeHtml(displayName)} · ${currentFit}</span>` : ''}
           </div>
           <div class="edit-drawer__image-actions">
-            ${images.length > 2 ? `<button type="button" class="edit-drawer__image-move" data-image-index="${index}" data-move="-1" title="Move image up" aria-label="Move image ${index + 1} up" ${index === 0 ? 'disabled' : ''}>↑</button>
-            <button type="button" class="edit-drawer__image-move" data-image-index="${index}" data-move="1" title="Move image down" aria-label="Move image ${index + 1} down" ${index === images.length - 1 ? 'disabled' : ''}>↓</button>` : ''}
-            <button type="button" class="edit-drawer__image-search" data-image-index="${index}" title="Search stock photos" aria-label="Search stock photos for slot ${index + 1}">🔍</button>
-            <button type="button" class="edit-drawer__image-replace" data-image-index="${index}" title="Upload image from computer" aria-label="Upload image for slot ${index + 1}">📁</button>
-            <button type="button" class="edit-drawer__image-remove" data-image-index="${index}" title="Remove image" aria-label="Remove image ${index + 1}">×</button>
+            ${images.length > 1 ? `<button type="button" class="edit-drawer__image-move" data-image-index="${index}" data-move="-1" title="Move image up" aria-label="Move image ${index + 1} up" ${index === 0 ? 'disabled' : ''}>${iconSvg('arrowUp', { size: 14 })}</button>
+            <button type="button" class="edit-drawer__image-move" data-image-index="${index}" data-move="1" title="Move image down" aria-label="Move image ${index + 1} down" ${index === images.length - 1 ? 'disabled' : ''}>${iconSvg('arrowDown', { size: 14 })}</button>` : ''}
+            ${!isEmpty ? `<button type="button" class="edit-drawer__image-fit" data-image-index="${index}" title="Toggle cover / contain fit (currently ${currentFit})" aria-label="Toggle fit for image ${index + 1}">${iconSvg(currentFit === 'contain' ? 'fitContain' : 'fitCover', { size: 14 })}</button>` : ''}
+            <button type="button" class="edit-drawer__image-ai" data-image-index="${index}" title="Generate or match artwork" aria-label="Generate artwork for slot ${index + 1}">${iconSvg('sparkles', { size: 14 })}</button>
+            <button type="button" class="edit-drawer__image-search" data-image-index="${index}" title="Search stock photos" aria-label="Search stock photos for slot ${index + 1}">${iconSvg('search', { size: 14 })}</button>
+            <button type="button" class="edit-drawer__image-replace" data-image-index="${index}" title="Upload image file" aria-label="Upload image for slot ${index + 1}">${iconSvg('upload', { size: 14 })}</button>
+            <button type="button" class="edit-drawer__image-remove" data-image-index="${index}" title="Remove image" aria-label="Remove image ${index + 1}">${iconSvg('close', { size: 14 })}</button>
           </div>
         </div>
       `;
@@ -164,11 +182,10 @@ function buildImageManager(slide) {
 
     html += '</div>';
   } else {
-    // Empty state dropzone
     html += `
       <div class="edit-drawer__image-dropzone">
-        <span class="edit-drawer__image-dropzone-icon">✶</span>
-        <p>Drop an image here or choose below</p>
+        <span class="edit-drawer__image-dropzone-icon" aria-hidden="true">${iconSvg('image', { size: 24 })}</span>
+        <p>Drop, paste, or pick an image below</p>
       </div>
     `;
   }
@@ -186,121 +203,88 @@ function buildImageManager(slide) {
     `;
   } else {
     html += `
-      <div class="edit-drawer__empty-note" style="text-align: center; padding: 8px;">
-        Slide full. Remove an image to add another.
+      <div class="edit-drawer__empty-note">
+        Image slot filled — replace or remove above to swap.
       </div>
     `;
   }
 
-  html += '</div>'; // Close manager container
-
+  html += '</div>';
   return html;
 }
 
-/**
- * Setup remove buttons using event delegation to prevent listener accumulation
- * Integrates with edit-drawer's tracked listener system
- * @param {Object} params - Configuration object
- * @param {HTMLElement} params.root - Container element
- * @param {Function} params.onRemove - Callback function
- * @param {Function} params.addTrackedListener - Listener tracking function from edit-drawer
- */
 function setupImageRemoveButtons({ root, onRemove, addTrackedListener }) {
   if (!root || !addTrackedListener) return;
-
-  // Use event delegation on the root instead of individual buttons
-  const handleRemove = (event) => {
+  addTrackedListener(root, 'click', (event) => {
     const button = event.target.closest('.edit-drawer__image-remove');
     if (!button) return;
-
     event.preventDefault();
     const index = Number.parseInt(button.dataset.imageIndex, 10);
-    if (Number.isNaN(index)) return;
-    onRemove?.(index);
-  };
-
-  addTrackedListener(root, 'click', handleRemove);
+    if (!Number.isNaN(index)) onRemove?.(index);
+  });
 }
 
-/**
- * Setup replace buttons using event delegation
- * @param {Object} params - Configuration object
- * @param {HTMLElement} params.root - Container element
- * @param {Function} params.onReplace - Callback function
- * @param {Function} params.addTrackedListener - Listener tracking function from edit-drawer
- */
 function setupImageReplaceButtons({ root, onReplace, addTrackedListener }) {
   if (!root || !addTrackedListener) return;
-
-  const handleReplace = (event) => {
+  addTrackedListener(root, 'click', (event) => {
     const button = event.target.closest('.edit-drawer__image-replace');
     if (!button) return;
-
     event.preventDefault();
     const index = Number.parseInt(button.dataset.imageIndex, 10);
-    if (Number.isNaN(index)) return;
-    onReplace?.(index);
-  };
-
-  addTrackedListener(root, 'click', handleReplace);
+    if (!Number.isNaN(index)) onReplace?.(index);
+  });
 }
 
-/**
- * Setup move up/down buttons using event delegation. Drag reorder is
- * mouse-only (HTML5 drag events never fire on touch), so these buttons are
- * the sole way to reorder images on a phone.
- * @param {Object} params - Configuration object
- * @param {HTMLElement} params.root - Container element
- * @param {Function} params.onMove - Callback given (fromIndex, toIndex)
- * @param {Function} params.addTrackedListener - Listener tracking function from edit-drawer
- */
 function setupImageMoveButtons({ root, onMove, addTrackedListener }) {
   if (!root || !addTrackedListener) return;
-
-  const handleMove = (event) => {
+  addTrackedListener(root, 'click', (event) => {
     const button = event.target.closest('.edit-drawer__image-move');
     if (!button || button.disabled) return;
-
     event.preventDefault();
     const index = Number.parseInt(button.dataset.imageIndex, 10);
     const delta = Number.parseInt(button.dataset.move, 10);
-    if (Number.isNaN(index) || Number.isNaN(delta)) return;
-    onMove?.(index, index + delta);
-  };
-
-  addTrackedListener(root, 'click', handleMove);
+    if (!Number.isNaN(index) && !Number.isNaN(delta)) onMove?.(index, index + delta);
+  });
 }
 
-/**
- * Setup stock-image-search buttons using event delegation
- * @param {Object} params - Configuration object
- * @param {HTMLElement} params.root - Container element
- * @param {Function} params.onSearch - Callback given the image slot index
- * @param {Function} params.addTrackedListener - Listener tracking function from edit-drawer
- */
 function setupImageSearchButtons({ root, onSearch, addTrackedListener }) {
   if (!root || !addTrackedListener) return;
-
-  const handleSearch = (event) => {
+  addTrackedListener(root, 'click', (event) => {
     const button = event.target.closest('.edit-drawer__image-search');
     if (!button) return;
-
     event.preventDefault();
     const index = Number.parseInt(button.dataset.imageIndex, 10);
-    if (Number.isNaN(index)) return;
-    onSearch?.(index);
-  };
+    if (!Number.isNaN(index)) onSearch?.(index);
+  });
+}
 
-  addTrackedListener(root, 'click', handleSearch);
+function setupImageAiButtons({ root, onAi, addTrackedListener }) {
+  if (!root || !addTrackedListener) return;
+  addTrackedListener(root, 'click', (event) => {
+    const button = event.target.closest('.edit-drawer__image-ai');
+    if (!button) return;
+    event.preventDefault();
+    const index = Number.parseInt(button.dataset.imageIndex, 10);
+    if (!Number.isNaN(index)) onAi?.(index);
+  });
+}
+
+function setupImageFitButtons({ root, onToggleFit, addTrackedListener }) {
+  if (!root || !addTrackedListener) return;
+  addTrackedListener(root, 'click', (event) => {
+    const button = event.target.closest('.edit-drawer__image-fit');
+    if (!button) return;
+    event.preventDefault();
+    const index = Number.parseInt(button.dataset.imageIndex, 10);
+    if (!Number.isNaN(index)) onToggleFit?.(index);
+  });
 }
 
 function getDragAfterElement(container, y) {
   const draggableElements = [...container.querySelectorAll('.edit-drawer__image-item:not(.dragging)')];
-
   return draggableElements.reduce((closest, child) => {
     const box = child.getBoundingClientRect();
     const offset = y - box.top - box.height / 2;
-
     if (offset < 0 && offset > closest.offset) {
       return { offset, element: child };
     }
@@ -308,14 +292,6 @@ function getDragAfterElement(container, y) {
   }, { offset: Number.NEGATIVE_INFINITY }).element;
 }
 
-/**
- * Setup image drag reordering using tracked listeners
- * Integrates with edit-drawer's tracked listener system to prevent leaks
- * @param {Object} params - Configuration object
- * @param {HTMLElement} params.container - Container element
- * @param {Function} params.onReorder - Callback function
- * @param {Function} params.addTrackedListener - Listener tracking function from edit-drawer
- */
 function setupImageDragReorder({ container, onReorder, addTrackedListener }) {
   if (!container || !addTrackedListener) return;
 
@@ -325,20 +301,20 @@ function setupImageDragReorder({ container, onReorder, addTrackedListener }) {
   const handleDragStart = (event) => {
     const target = event.target;
     if (!target || !target.classList.contains('edit-drawer__image-item')) return;
-
     draggedItem = target;
     draggedIndex = Array.from(container.children).indexOf(draggedItem);
-
     target.classList.add('dragging');
     event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/html', target.innerHTML);
+    event.dataTransfer.setData('text/plain', String(draggedIndex));
   };
 
   let isDragOverScheduled = false;
   let lastClientY = 0;
 
   const handleDragOver = (event) => {
+    if (!draggedItem) return;
     event.preventDefault();
+    event.stopPropagation();
     event.dataTransfer.dropEffect = 'move';
     lastClientY = event.clientY;
 
@@ -348,7 +324,6 @@ function setupImageDragReorder({ container, onReorder, addTrackedListener }) {
     requestAnimationFrame(() => {
       const afterElement = getDragAfterElement(container, lastClientY);
       const draggable = container.querySelector('.dragging');
-
       if (draggable) {
         if (afterElement == null) {
           container.appendChild(draggable);
@@ -362,19 +337,15 @@ function setupImageDragReorder({ container, onReorder, addTrackedListener }) {
 
   const handleDragEnd = () => {
     if (!draggedItem) return;
-
     draggedItem.classList.remove('dragging');
     const newIndex = Array.from(container.children).indexOf(draggedItem);
-
     if (draggedIndex != null && newIndex !== draggedIndex) {
       onReorder?.(draggedIndex, newIndex);
     }
-
     draggedItem = null;
     draggedIndex = null;
   };
 
-  // Track all three listeners for proper cleanup
   addTrackedListener(container, 'dragstart', handleDragStart);
   addTrackedListener(container, 'dragover', handleDragOver);
   addTrackedListener(container, 'dragend', handleDragEnd);
@@ -386,26 +357,24 @@ function addImageToSlide(slide, imageData) {
   const updatedSlide = cloneSlide(slide);
   const type = updatedSlide.type || 'standard';
 
-  // Add to first available slot based on slide type
-  if (type === 'title' && Array.isArray(updatedSlide.media)) {
+  if (type === 'title') {
+    if (!Array.isArray(updatedSlide.media)) updatedSlide.media = [];
     updatedSlide.media.push({ image: imageData });
-  } else if (type === 'gallery' && Array.isArray(updatedSlide.items)) {
+  } else if (type === 'gallery' || type === 'grid') {
+    if (!Array.isArray(updatedSlide.items)) updatedSlide.items = [];
     updatedSlide.items.push({ image: imageData });
-  } else if (type === 'grid' && Array.isArray(updatedSlide.items)) {
-    updatedSlide.items.push({ image: imageData });
-  } else if (type === 'pillars' && Array.isArray(updatedSlide.pillars)) {
-    updatedSlide.pillars.push({ image: imageData });
+  } else if (type === 'pillars') {
+    if (!Array.isArray(updatedSlide.pillars)) updatedSlide.pillars = [];
+    updatedSlide.pillars.push({ title: 'New Pillar', copy: '', image: imageData });
   } else if (type === 'split') {
-    // Add to left if empty, otherwise right
     if (!updatedSlide.left) updatedSlide.left = {};
-    if (!updatedSlide.left.image) {
+    if (!updatedSlide.left.image?.src) {
       updatedSlide.left.image = imageData;
     } else {
       if (!updatedSlide.right) updatedSlide.right = {};
       updatedSlide.right.image = imageData;
     }
   } else {
-    // Default: add to top-level image
     updatedSlide.image = imageData;
   }
 
@@ -414,19 +383,11 @@ function addImageToSlide(slide, imageData) {
 
 function updateImageAltText(imageIndex, altText, slide) {
   if (!slide) return slide;
-
   const updatedSlide = cloneSlide(slide);
   const imagePaths = collectImagePaths(updatedSlide);
   const target = imagePaths[imageIndex];
-
-  if (!target || !target.image) {
-    console.warn('Image index out of bounds or no image found');
-    return updatedSlide;
-  }
-
-  // Update the alt text
+  if (!target || !target.image) return updatedSlide;
   target.image.alt = altText;
-
   return updatedSlide;
 }
 
@@ -436,6 +397,8 @@ export {
   removeImageByIndex,
   replaceImageByIndex,
   reorderSlideImages,
+  toggleImageFitByIndex,
+  canAddMoreImages,
   addImageToSlide,
   updateImageAltText,
   buildImageManager,
@@ -443,5 +406,7 @@ export {
   setupImageReplaceButtons,
   setupImageSearchButtons,
   setupImageMoveButtons,
+  setupImageAiButtons,
+  setupImageFitButtons,
   setupImageDragReorder,
 };

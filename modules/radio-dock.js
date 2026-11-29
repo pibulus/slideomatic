@@ -23,6 +23,7 @@ import {
 } from './radio.js';
 import { escapeHtml } from './utils.js';
 import { setupCustomSelect, setCustomSelectValue } from './custom-select.js';
+import { iconSvg } from './icons.js';
 
 let dockEl = null;
 
@@ -48,7 +49,7 @@ function buildDockMarkup() {
     <div class="radio-dock__panel" id="radio-dock-panel" hidden>
       <div class="theme-radio ${isRadioEnabled ? 'is-active' : ''}">
         <button type="button" class="theme-radio__toggle ${isRadioEnabled ? 'is-active' : ''}" id="theme-radio-toggle" aria-pressed="${isRadioEnabled ? 'true' : 'false'}">
-          <span class="theme-radio__icon">📻</span>
+          <span class="theme-radio__icon">${iconSvg('radio', { size: 18 })}</span>
           <span class="theme-radio__copy">
             <span class="theme-radio__label">SomaFM Radio</span>
             <span class="theme-radio__status" id="theme-radio-status">
@@ -61,13 +62,13 @@ function buildDockMarkup() {
           <div class="custom-select custom-select--radio" id="theme-radio-select" data-value="${activeRadioChannel.id}">
             <button type="button" class="custom-select__trigger">
               <span class="custom-select__value">${escapeHtml(activeRadioChannel.name)}</span>
-              <span class="custom-select__arrow">▼</span>
+              <span class="custom-select__arrow">${iconSvg('chevronDown', { size: 14 })}</span>
             </button>
             <div class="custom-select__dropdown">
               ${radioOptions}
             </div>
           </div>
-          <p class="theme-radio__hint">Quick SomaFM vibes while you present. Toggle on, pick a station, done.</p>
+          <p class="theme-radio__hint">SomaFM stream while presenting. Toggle on and pick a station.</p>
         </div>
       </div>
     </div>
@@ -112,7 +113,7 @@ function wireControls() {
       state.enabled = false;
       updateVisualState(false);
       const { showHudStatus, hideHudStatus } = await import('./hud.js');
-      showHudStatus('⏹️ Radio paused', 'info');
+      showHudStatus('Radio paused', 'info');
       setTimeout(hideHudStatus, 1400);
       return;
     }
@@ -122,7 +123,7 @@ function wireControls() {
       state.enabled = true;
       updateVisualState(true, channel);
       const { showHudStatus, hideHudStatus } = await import('./hud.js');
-      showHudStatus(`✓ ${channel.name} is on`, 'success');
+      showHudStatus(`${channel.name} is on`, 'success');
       setTimeout(hideHudStatus, 1800);
     } catch (error) {
       console.error('Failed to start radio', error);
@@ -179,8 +180,35 @@ export function initRadioDock() {
     hudRadioBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
   };
 
-  // Click flicks the radio on/off (wired in wireControls); right-click
-  // summons the station picker above the HUD
+  // Click flicks the radio on/off (wired in wireControls); right-click or
+  // touch long-press summons the station picker above the HUD.
+  let longPressTimer = null;
+  let longPressFired = false;
+  hudRadioBtn?.addEventListener('pointerdown', (event) => {
+    if (event.button && event.button !== 0) return;
+    longPressFired = false;
+    longPressTimer = setTimeout(() => {
+      longPressFired = true;
+      setOpen(panel.hidden);
+    }, 450);
+  });
+  const cancelLongPress = () => {
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  };
+  hudRadioBtn?.addEventListener('pointerup', cancelLongPress);
+  hudRadioBtn?.addEventListener('pointercancel', cancelLongPress);
+  hudRadioBtn?.addEventListener('pointerleave', cancelLongPress);
+  hudRadioBtn?.addEventListener('click', (event) => {
+    if (longPressFired) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      longPressFired = false;
+    }
+  }, true);
+
   hudRadioBtn?.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     setOpen(panel.hidden);
@@ -189,12 +217,16 @@ export function initRadioDock() {
   document.addEventListener('pointerdown', (event) => {
     if (panel.hidden) return;
     if (dockEl.contains(event.target)) return;
-    if (event.target instanceof Element && event.target.closest('#hud-radio-btn')) return;
+    if (event.target instanceof Element && event.target.closest('#hud-radio-btn, .custom-select__dropdown')) return;
     setOpen(false);
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !panel.hidden) setOpen(false);
+    if (event.key === 'Escape' && !panel.hidden) {
+      event.preventDefault();
+      setOpen(false);
+      hudRadioBtn?.focus({ preventScroll: true });
+    }
   });
 
   setupCustomSelect(dockEl, {});

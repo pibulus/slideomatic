@@ -1,10 +1,11 @@
 import { debug } from './constants.js';
-import { isOverview } from './state.js';
+import { isOverview, slides } from './state.js';
 import { registerLazyImage } from './lazy-images.js';
 import { askAIForImage, generateGraphVisualization } from './image-ai.js';
 import { handleImageUpload } from './image-upload.js';
 import { showHudStatus, hideHudStatus } from './hud.js';
 import { trapFocus, escapeHtml } from './utils.js';
+import { iconSvg } from './icons.js';
 import {
     normalizeOrientation,
     deriveOrientationFromDimensions,
@@ -40,27 +41,16 @@ export function createImage(image, className = 'slide__image', options = {}) {
     const modalSrc = image.modalSrc ?? actualSrc;
     const shouldLazyLoad = typeof actualSrc === 'string' && !actualSrc.startsWith('data:');
 
-    debug('createImage - Creating image:', {
-        srcPrefix: actualSrc.substring(0, 50),
-        shouldLazyLoad,
-        isBase64: actualSrc.startsWith('data:')
-    });
-
     img.alt = image.alt ?? '';
     img.dataset.modalSrc = modalSrc;
     if (image.alt) {
         img.dataset.modalAlt = image.alt;
     }
-    if (image.loading) {
-        img.loading = image.loading;
-    } else {
-        img.loading = 'lazy';
-    }
+    img.loading = image.loading || 'lazy';
     img.decoding = image.decoding ?? 'async';
     if (shouldLazyLoad) {
         registerLazyImage(img, actualSrc);
     } else {
-        debug('createImage - Setting base64 src directly');
         img.src = actualSrc;
     }
     if (image.aspectRatio) {
@@ -68,6 +58,7 @@ export function createImage(image, className = 'slide__image', options = {}) {
     }
     if (image.objectFit) {
         img.style.objectFit = image.objectFit;
+        img.dataset.fit = image.objectFit;
     }
     if (image.objectPosition) {
         img.style.objectPosition = image.objectPosition;
@@ -78,6 +69,13 @@ export function createImage(image, className = 'slide__image', options = {}) {
     if (image.border === false) {
         img.classList.add('slide__image--borderless');
     }
+
+    img.addEventListener('error', () => {
+        img.classList.add('is-broken');
+        img.classList.remove('is-loading');
+        img.title = 'Image could not load — replace it in Edit (E)';
+    });
+
     const orientationTarget = options.orientationTarget;
     const rawOrientation =
         typeof image.orientation === 'string' ? image.orientation.trim() : image.orientation;
@@ -110,7 +108,7 @@ export function createImage(image, className = 'slide__image', options = {}) {
     } else {
         img.addEventListener('load', updateOrientationFromNatural, { once: true });
     }
-    // Make images clickable to view full size
+
     img.style.cursor = 'pointer';
     img.tabIndex = 0;
     img.setAttribute('role', 'button');
@@ -131,7 +129,6 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
         .split(/\s+/)
         .filter(Boolean);
 
-    // Create wrapper container
     const wrapper = document.createElement('div');
     wrapper.className = [...baseClasses, 'image-placeholder-wrapper'].join(' ');
 
@@ -152,17 +149,16 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
 
     const defaultText = isGraphContext
         ? trimmedQuery
-            ? `Generate graph for "${trimmedQuery}"`
-            : 'Describe and generate graph'
+            ? `Generate chart for "${trimmedQuery}"`
+            : 'Click to generate chart'
         : 'Drop, paste, or click to add image';
 
     const icon = document.createElement('span');
     icon.className = 'image-placeholder__icon';
-    icon.textContent = context === 'graph' ? '📊' : '🖼️';
+    icon.innerHTML = iconSvg(isGraphContext ? 'chart' : 'image', { size: 30, strokeWidth: 1.8 });
 
     const text = document.createElement('span');
     text.className = 'image-placeholder__text';
-    
     text.textContent = defaultText;
 
     const progressBar = document.createElement('div');
@@ -174,10 +170,8 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
 
     placeholder.append(icon, text, progressBar);
 
-    // Track event listeners for cleanup
     const listeners = [];
 
-    // Click opens a classic file picker — same path as drag & drop
     if (!isGraphContext) {
         placeholder.setAttribute(
             'aria-label',
@@ -203,10 +197,18 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
         placeholder.addEventListener('click', clickHandler);
         listeners.push({ element: placeholder, event: 'click', handler: clickHandler });
     } else {
-        placeholder.setAttribute('aria-label', 'Describe the graph to generate');
+        placeholder.setAttribute('aria-label', defaultText);
+        if (customMagicHandler) {
+            const graphClickHandler = async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                await customMagicHandler({ placeholder, image, button: placeholder });
+            };
+            placeholder.addEventListener('click', graphClickHandler);
+            listeners.push({ element: placeholder, event: 'click', handler: graphClickHandler });
+        }
     }
 
-    // Drag & drop handlers
     const dragoverHandler = (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -233,7 +235,6 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
         const deckFile = files.find(
             (f) => /\.(sld|som|deck|json)$/i.test(f.name) || f.type === 'application/json'
         );
-        // Let deck files (.sld, .som, .deck, .json) bubble to the document drop handler
         if (deckFile && !files.some((f) => f.type.startsWith('image/'))) {
             return;
         }
@@ -241,8 +242,7 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
         event.preventDefault();
         event.stopPropagation();
 
-        const imageFile = files.find(f => f.type.startsWith('image/'));
-
+        const imageFile = files.find((f) => f.type.startsWith('image/'));
         if (imageFile) {
             try {
                 await handleImageUpload(imageFile, placeholder, image);
@@ -254,24 +254,16 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
     placeholder.addEventListener('drop', dropHandler);
     listeners.push({ element: placeholder, event: 'drop', handler: dropHandler });
 
-    // Store reference to the original image object
     /** @type {any} */ (placeholder)._imageRef = image;
-
     wrapper.appendChild(placeholder);
 
-    // Magic button appears only when an API key is configured (or always enabled for custom handlers)
-    const hasAiKey = Boolean(localStorage.getItem('slideomatic_gemini_api_key'));
-    const magicAlwaysEnabled = isGraphContext || Boolean(customMagicHandler);
-    const showMagicBtn = hasAiKey || magicAlwaysEnabled;
-
+    // Both Stock Search and Render Artwork work via server proxy out of the box
     if (!isGraphContext) {
         const searchBtn = document.createElement('button');
         searchBtn.type = 'button';
         searchBtn.className = 'image-placeholder__magic-btn image-placeholder__search-btn';
-        if (showMagicBtn) {
-            searchBtn.style.right = '42px';
-        }
-        searchBtn.textContent = '🔍';
+        searchBtn.style.right = '46px';
+        searchBtn.innerHTML = iconSvg('search', { size: 16 });
         searchBtn.title = 'Search stock photos';
         searchBtn.setAttribute('aria-label', 'Search stock photos');
 
@@ -286,6 +278,7 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
                 .slice(0, 60);
             openImageSearch({
                 slideIndex: slideIdx,
+                frameIndex: slideCtx.frameIndex,
                 seedQuery,
                 onPick: (imageData) => {
                     const idx = findSlideIndexForPlaceholder(placeholder);
@@ -301,37 +294,27 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
         wrapper.appendChild(searchBtn);
     }
 
-    if (showMagicBtn) {
-        const aiBtn = document.createElement('button');
-        aiBtn.type = 'button';
-        aiBtn.className = 'image-placeholder__magic-btn';
-        aiBtn.textContent = isGraphContext ? '📊' : '🪄';
-        aiBtn.title = isGraphContext
-            ? 'Generate chart'
-            : trimmedQuery ? 'Generate image' : 'Add a description to generate image';
-        aiBtn.setAttribute('aria-label', aiBtn.title);
-        aiBtn.disabled = !trimmedQuery && !magicAlwaysEnabled;
+    const aiBtn = document.createElement('button');
+    aiBtn.type = 'button';
+    aiBtn.className = 'image-placeholder__magic-btn';
+    aiBtn.innerHTML = iconSvg(isGraphContext ? 'chart' : 'sparkles', { size: 16 });
+    aiBtn.title = isGraphContext ? 'Generate chart' : 'Generate or match artwork';
+    aiBtn.setAttribute('aria-label', aiBtn.title);
 
-        const aiClickHandler = async (event) => {
-            if (aiBtn.disabled) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (customMagicHandler) {
-                await customMagicHandler({ placeholder, image, button: aiBtn });
-                return;
-            }
-            await askAIForImage(placeholder, image);
-        };
-        aiBtn.addEventListener('click', aiClickHandler);
-        listeners.push({ element: aiBtn, event: 'click', handler: aiClickHandler });
+    const aiClickHandler = async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (customMagicHandler) {
+            await customMagicHandler({ placeholder, image, button: aiBtn });
+            return;
+        }
+        await askAIForImage(placeholder, image);
+    };
+    aiBtn.addEventListener('click', aiClickHandler);
+    listeners.push({ element: aiBtn, event: 'click', handler: aiClickHandler });
+    wrapper.appendChild(aiBtn);
 
-        wrapper.appendChild(aiBtn);
-    }
-
-    // Store reference on wrapper
     /** @type {any} */ (wrapper)._imageRef = image;
-
-    // Add cleanup function to remove all event listeners
     /** @type {any} */ (wrapper).cleanup = () => {
         listeners.forEach(({ element, event, handler }) => {
             element?.removeEventListener(event, handler);
@@ -346,23 +329,20 @@ export function handleImageModalTrigger(event) {
     if (isOverview) return;
 
     const target = /** @type {HTMLElement} */ (event.target);
-    if (target.closest('.edit-drawer')) return; // Don't trigger in edit drawer
+    if (target.closest('.edit-drawer')) return;
 
     const trigger = /** @type {HTMLElement} */ (target.closest('[data-modal-src]') || (target.tagName === 'IMG' && target.closest('.slide')));
     if (!trigger) return;
-
-    // If it's a placeholder, don't open modal
     if (trigger.closest('.image-placeholder-wrapper')) return;
+    if (trigger.classList.contains('is-broken')) return;
 
     const src = trigger.dataset.modalSrc || /** @type {HTMLImageElement} */ (trigger).src;
-    const alt = trigger.dataset.modalAlt || /** @type {HTMLImageElement} */ (trigger).alt;
-
+    const alt = trigger.dataset.modalAlt || /** @type {HTMLImageElement} */ (trigger).alt || '';
     if (!src) return;
 
     event.preventDefault();
     event.stopPropagation();
 
-    // Create modal
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const modal = document.createElement('div');
     modal.className = 'image-modal';
@@ -380,83 +360,41 @@ export function handleImageModalTrigger(event) {
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.className = 'image-modal__close';
+    closeBtn.className = 'image-modal__close chrome-close';
     closeBtn.setAttribute('aria-label', 'Close image preview');
-    closeBtn.textContent = '×';
+    closeBtn.innerHTML = iconSvg('close', { size: 16, strokeWidth: 2.3 });
 
     content.append(modalImg, closeBtn);
+    if (alt.trim()) {
+        const caption = document.createElement('p');
+        caption.className = 'image-modal__caption';
+        caption.textContent = alt.trim();
+        content.appendChild(caption);
+    }
     modal.appendChild(content);
-
     document.body.appendChild(modal);
-    
+
     requestAnimationFrame(() => {
         modal.classList.add('is-active');
         closeBtn.focus({ preventScroll: true });
-        
-        // Tactile "Pop" Animation (Expand)
-        modalImg.animate([
-            { transform: 'scale(0.8)', opacity: 0 },
-            { transform: 'scale(1)', opacity: 1 }
-        ], {
-            duration: 400,
-            easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)', // Springy pop
-            fill: 'both'
-        });
-
-        // Backdrop fade
-        modal.animate([
-            { backgroundColor: 'rgba(30, 23, 20, 0)' },
-            { backgroundColor: 'rgba(30, 23, 20, 0.9)' }
-        ], {
-            duration: 300,
-            easing: 'ease-out',
-            fill: 'both'
-        });
-        
-        // Close button fade
-        closeBtn.animate([
-            { opacity: 0, transform: 'scale(0.8)' },
-            { opacity: 1, transform: 'scale(1)' }
-        ], {
-            duration: 300,
-            delay: 100,
-            fill: 'both'
-        });
     });
 
     let isClosing = false;
-
     const handleClose = () => {
         if (isClosing) return;
         isClosing = true;
-
-        // Contract animation
-        const animation = modalImg.animate([
-            { transform: 'scale(1)', opacity: 1 },
-            { transform: 'scale(0.8)', opacity: 0 }
-        ], {
-            duration: 250,
-            easing: 'cubic-bezier(0.4, 0, 0.2, 1)', // Smooth retract
-            fill: 'both'
-        });
-
-        modal.animate([
-            { opacity: 1 },
-            { opacity: 0 }
-        ], {
-            duration: 250,
-            fill: 'both'
-        });
-
-        animation.onfinish = () => {
+        document.removeEventListener('keydown', escHandler, true);
+        modal.classList.remove('is-active');
+        setTimeout(() => {
             modal.remove();
-            document.removeEventListener('keydown', escHandler);
             previousFocus?.focus({ preventScroll: true });
-        };
+        }, 200);
     };
 
     const escHandler = (e) => {
         if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
             handleClose();
             return;
         }
@@ -464,11 +402,11 @@ export function handleImageModalTrigger(event) {
             trapFocus(e, modal);
         }
     };
-    document.addEventListener('keydown', escHandler);
+    document.addEventListener('keydown', escHandler, true);
 
     modal.addEventListener('click', (e) => {
-        const target = /** @type {HTMLElement} */ (e.target);
-        if (target === modal || target.closest('.image-modal__close') || target.tagName === 'IMG') {
+        const clickTarget = /** @type {HTMLElement} */ (e.target);
+        if (clickTarget === modal || clickTarget.closest('.image-modal__close') || clickTarget.tagName === 'IMG') {
             handleClose();
         }
     });
@@ -479,39 +417,41 @@ export async function generateGraphImage(slide, container) {
     try {
         container.classList.add('graph-container--loading');
         container.dataset.state = 'loading';
-        showHudStatus('📊 Generating graph...', 'info');
+        showHudStatus('Generating chart…', 'processing');
 
         const graphImage = await generateGraphVisualization(slide);
         if (!graphImage?.src) {
-            throw new Error('No graph returned');
+            throw new Error('No chart returned');
         }
 
-        slide.imageData = graphImage.src;
-        slide.graphAlt = graphImage.alt;
+        // Normalize onto slide.image so sharing, base64 tokens, and persistence all work seamlessly
+        slide.image = {
+            ...graphImage,
+            orientation: 'landscape',
+        };
+        delete slide.imageData;
         slide.orientation = 'landscape';
 
-        container.innerHTML = '';
+        const slideIdx = findSlideIndexForPlaceholder(container);
+        if (slideIdx >= 0 && slides[slideIdx]) {
+            replaceSlideAt(slideIdx, { focus: false });
+        } else {
+            container.innerHTML = '';
+            const img = createImage(slide.image, 'graph-image');
+            const regenerateBtn = document.createElement('button');
+            regenerateBtn.type = 'button';
+            regenerateBtn.className = 'graph-regenerate-btn';
+            regenerateBtn.textContent = 'Regenerate chart';
+            regenerateBtn.addEventListener('click', () => generateGraphImage(slide, container));
+            container.append(img, regenerateBtn);
+        }
 
-        const img = document.createElement('img');
-        img.className = 'graph-image';
-        img.src = graphImage.src;
-        img.alt = graphImage.alt || slide.description || 'Generated graph';
-        img.dataset.orientation = 'landscape';
-
-        const regenerateBtn = document.createElement('button');
-        regenerateBtn.className = 'graph-regenerate-btn';
-        regenerateBtn.textContent = '🔄 Regenerate';
-        regenerateBtn.addEventListener('click', () => generateGraphImage(slide, container));
-
-        container.appendChild(img);
-        container.appendChild(regenerateBtn);
-
-        showHudStatus('✨ Graph generated', 'success');
+        showHudStatus('Chart generated', 'success');
         setTimeout(hideHudStatus, 2000);
     } catch (error) {
         console.error('Graph generation failed:', error);
-        const message = error instanceof Error ? error.message : 'Graph generation failed';
-        showHudStatus(`📊 ${message}`, 'error');
+        const message = error instanceof Error ? error.message : 'Chart generation failed';
+        showHudStatus(message, 'error');
         setTimeout(hideHudStatus, 3500);
         container.innerHTML = `
             <div class="graph-error">

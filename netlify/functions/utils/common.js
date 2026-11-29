@@ -68,6 +68,7 @@ const ALLOWED_ORIGINS = new Set([
   'https://slideomatic.app',
   'https://www.slideomatic.app',
 ]);
+const PREVIEW_ORIGIN = /^https:\/\/(?:[a-z0-9-]+--)?slideomatic\.netlify\.app$/i;
 const DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
 // The allowlist as a yes/no, for callers that must REFUSE rather than merely
@@ -75,7 +76,7 @@ const DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 // never reads it. See utils/spendGuard.js.
 export function isAllowedOrigin(headers = {}) {
   const origin = headers.origin || headers.Origin || '';
-  return ALLOWED_ORIGINS.has(origin) || DEV_ORIGIN.test(origin);
+  return ALLOWED_ORIGINS.has(origin) || PREVIEW_ORIGIN.test(origin) || DEV_ORIGIN.test(origin);
 }
 
 export function allowlistCorsHeaders(headers = {}) {
@@ -97,7 +98,7 @@ export function createAssetId(filename = 'asset') {
     .replace(/(^-|-$)/g, '')
     .slice(0, 32) || 'asset';
   const stamp = Date.now().toString(36);
-  const random = Math.random().toString(36).slice(2, 8);
+  const random = crypto.randomBytes(4).toString('hex');
   return `${safeName}-${stamp}-${random}`;
 }
 
@@ -504,21 +505,37 @@ export function summarizeDeckMeta(id, record) {
 
   const slides = Array.isArray(record?.slides) ? record.slides : [];
   const firstSlide = slides[0] || {};
+  const firstUnit = Array.isArray(firstSlide.frames) && firstSlide.frames.length > 0
+    ? firstSlide.frames[0]
+    : firstSlide;
   const rawTitle =
     firstSlide.title ||
     firstSlide.headline ||
+    firstUnit?.title ||
+    firstUnit?.headline ||
+    firstUnit?.quote ||
     firstSlide.quote ||
     record?.meta?.title ||
     'Slide-o-Matic Deck';
   const cleanTitle = stripMarkdownInline(rawTitle).slice(0, 90) || 'Slide-o-Matic Deck';
 
+  const bodySource = firstUnit?.body ?? firstSlide.body;
+  const firstBodyLine = Array.isArray(bodySource)
+    ? bodySource.find((entry) => typeof entry === 'string')
+    : (typeof bodySource === 'string' ? bodySource : '');
   const rawDesc =
+    firstUnit?.subtitle ||
     firstSlide.subtitle ||
+    firstUnit?.subhead ||
     firstSlide.subhead ||
+    firstUnit?.tagline ||
     firstSlide.tagline ||
+    firstUnit?.text ||
     firstSlide.text ||
+    firstUnit?.caption ||
     firstSlide.caption ||
-    (Array.isArray(firstSlide.bullets) && firstSlide.bullets[0]) ||
+    firstBodyLine ||
+    (Array.isArray(firstUnit?.bullets) && firstUnit.bullets[0]) ||
     '';
   const cleanDesc = stripMarkdownInline(rawDesc).slice(0, 160);
   const slideCount = slides.length;
@@ -528,25 +545,45 @@ export function summarizeDeckMeta(id, record) {
 
   let previewImage = null;
   let previewAlt = `${cleanTitle} — Slide-o-Matic deck preview`;
+
+  const extractValidImage = (unit) => {
+    if (!unit || typeof unit !== 'object') return null;
+    const candidates = [
+      unit.image,
+      ...(Array.isArray(unit.media) ? unit.media.map((m) => m?.image) : []),
+      ...(Array.isArray(unit.items) ? unit.items.map((i) => i?.image) : []),
+      unit.left?.image,
+      unit.right?.image,
+      ...(Array.isArray(unit.pillars) ? unit.pillars.map((p) => (typeof p?.image === 'string' ? { src: p.image } : p?.image)) : []),
+    ];
+    for (const candidate of candidates) {
+      if (candidate && typeof candidate.src === 'string' && candidate.src.trim() && !candidate.src.startsWith('data:')) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
   for (const slide of slides) {
     if (!slide || typeof slide !== 'object') continue;
-    const candidate =
-      slide.image ||
-      (Array.isArray(slide.media) && slide.media.find((m) => m?.image?.src)?.image) ||
-      (Array.isArray(slide.items) && slide.items.find((i) => i?.image?.src)?.image) ||
-      slide.left?.image ||
-      slide.right?.image ||
-      (Array.isArray(slide.pillars) && slide.pillars.find((p) => p?.image?.src)?.image);
-    if (candidate && typeof candidate.src === 'string' && candidate.src && !candidate.src.startsWith('data:')) {
-      previewImage = candidate.src;
-      if (candidate.alt && typeof candidate.alt === 'string') {
-        previewAlt = stripMarkdownInline(candidate.alt).slice(0, 120) || previewAlt;
+    const units = Array.isArray(slide.frames) && slide.frames.length > 0 ? slide.frames : [slide];
+    for (const unit of units) {
+      const found = extractValidImage(unit);
+      if (found) {
+        previewImage = found.src;
+        if (found.alt && typeof found.alt === 'string') {
+          previewAlt = stripMarkdownInline(found.alt).slice(0, 120) || previewAlt;
+        }
+        break;
       }
-      break;
     }
+    if (previewImage) break;
   }
 
   const themeAccent =
+    record?.theme?.['color-accent'] ||
+    record?.theme?.['badge-bg'] ||
+    record?.theme?.['color-bg'] ||
     record?.theme?.accentColor ||
     record?.theme?.bgColor ||
     null;

@@ -10,7 +10,6 @@ import { deriveDeckName, escapeRegExp } from './modules/utils.js';
 
 import {
   cleanupSlideAssets,
-  cleanupAllSlideAssets,
   handleImageModalTrigger,
 } from './modules/image-render.js';
 import { handleGlobalPaste } from './modules/image-upload.js';
@@ -24,11 +23,12 @@ import {
 import { validateSlides } from './modules/validation.js';
 import { showHudStatus, hideHudStatus } from './modules/hud.js';
 import { initRadioDock, setRadioDockHidden } from './modules/radio-dock.js';
-import { initDeckPanel, refreshAiStatus } from './modules/deck-panel.js';
-
+import { initDeckPanel, refreshAiStatus, syncDeckTitleInput } from './modules/deck-panel.js';
 
 import {
   renderEditForm,
+  renderDeckThemeControls,
+  toggleAddSlidePopover,
   flushPendingEditDrawerWork,
   handleDownloadPdf,
   handleImageFile,
@@ -61,6 +61,7 @@ import {
 import { initCheatConsole, openCheatConsole } from './modules/cheat-codes.js';
 import {
   loadSlides,
+  persistSlides,
   generateDeckId,
   registerDeckPersistenceHooks,
 } from './modules/deck-persistence.js';
@@ -70,6 +71,10 @@ import {
   removeSlideAt,
   replaceSlideAt,
   moveSlide,
+  reloadDeck,
+  undoSlides,
+  redoSlides,
+  pushUndoSnapshot,
   downloadDeck,
   handleDeckUpload,
   loadDeckFile,
@@ -86,6 +91,7 @@ import {
   slideElements,
   setSlideElements,
   currentIndex,
+  currentFrameIndex,
   isOverview,
   setAutoLinkConfigs,
   overviewCursor,
@@ -108,15 +114,17 @@ import {
   moveOverviewCursorBy,
   handleResize,
   setActiveSlide,
+  setActiveFrame,
+  stepVertical,
+  stepNext,
+  stepPrev,
   updateTotalCounter,
   handleSlideClick,
 } from './modules/navigation.js';
 import { initTouchNav } from './modules/touch-nav.js';
-import { initShareModal } from './modules/share-modal.js';
+import { initShareModal, openShareModal } from './modules/share-modal.js';
 import { initSharePasswordModal, requestSharePassword } from './modules/share-password-modal.js';
 import {
-  showIntroModalIfFirstVisit,
-  showKeyboardHintsIfFirstVisit,
   toggleKeyboardHelp,
   openKeyboardHelp,
   closeKeyboardHelp,
@@ -124,18 +132,13 @@ import {
 import { toggleSpeakerNotes, initSpeakerNotes } from './modules/speaker-notes.js';
 import { getSlideTemplate } from './modules/slide-templates.js';
 
-
-
-
 const urlParams = new URLSearchParams(window.location.search);
-// Also check hash params (for servers that strip query strings)
 const hashParams = new URLSearchParams(window.location.hash.slice(1));
 
 window.addEventListener('hashchange', () => {
   window.location.reload();
 });
 
-// Helper to get param from search OR hash
 function getParam(name) {
   const value = urlParams.get(name) || hashParams.get(name);
   if (value) return value;
@@ -147,8 +150,6 @@ function getParam(name) {
 }
 
 const requestedDeck = getParam('deck');
-
-// renderers imported from slide-rendering.js
 
 registerDeckPersistenceHooks({
   getParam,
@@ -176,21 +177,25 @@ registerSlideActionHooks({
   createSlide: (slide, index) => createSlide(slide, index, renderers),
   renderEmptyState,
   cleanupSlideAssets,
-  cleanupAllSlideAssets,
   getCurrentTheme,
   applyTheme,
   setCurrentTheme,
   deriveDeckName,
+  onDeckRestored: () => {
+    if (editDrawerInstance?.isOpen) {
+      renderEditForm(getEditDrawerContext());
+    }
+  },
 });
 
 function applySharedThemeFromShare(themeData) {
   if (!themeData || typeof themeData !== 'object') return;
-  // Precedence: an explicit ?theme= URL param always wins over a deck's
-  // bundled theme. loadAndApplyTheme() already applied the URL theme, so a
-  // deck loaded afterwards must not clobber it.
-  if (new URLSearchParams(window.location.search).has('theme')) return;
+  // Precedence: an explicit ?theme= or #theme= URL param always wins over a deck's bundled theme.
+  if (getParam('theme')) return;
   try {
-    setCurrentTheme(themeData, { source: LOCAL_THEME_SOURCE });
+    // Keep the shared/bundled deck's palette scoped to this session without overwriting
+    // the visitor's global default theme preference in localStorage.
+    setCurrentTheme(themeData, { source: LOCAL_THEME_SOURCE, persist: false });
     applyTheme(themeData);
     syncThemeSelectUI();
   } catch (error) {
@@ -204,56 +209,42 @@ window.addEventListener('beforeunload', () => {
   flushAssetDeletions();
 });
 
-
-
 if (requestedDeck) {
   if (requestedDeck === 'new') {
     setNewDeckRequest(true);
     setActiveDeckId(generateDeckId());
-    setDeckStorageKey(null); // Clear cache so getDeckStorageKey() rebuilds with new ID
-    urlParams.set('deck', activeDeckId);
-    const nextSearch = urlParams.toString();
-    const nextUrl = `${window.location.pathname}?${nextSearch}${window.location.hash ?? ''}`;
+    setDeckStorageKey(null);
+    // Clean URL immediately so reloading never re-triggers ?deck=new
+    const cleanParams = new URLSearchParams(window.location.search);
+    cleanParams.set('deck', activeDeckId);
+    cleanParams.delete('open');
+    const nextUrl = `${window.location.pathname}?${cleanParams.toString()}`;
     if (window.history && typeof window.history.replaceState === 'function') {
       window.history.replaceState({}, '', nextUrl);
     }
   } else {
     setActiveDeckId(requestedDeck);
-    setDeckStorageKey(null); // Clear cache so getDeckStorageKey() rebuilds with deck ID
+    setDeckStorageKey(null);
   }
 }
-
-// ================================================================
-// Theme Library - localStorage persistence
-// ================================================================
-
 
 // ═══════════════════════════════════════════════════════════════════════════
 // DECK INITIALIZATION & LOADING
 // ═══════════════════════════════════════════════════════════════════════════
-// Main entry point and deck setup orchestration
-// ═══════════════════════════════════════════════════════════════════════════
 
 initDeckWithTheme()
   .catch((error) => {
-    // Anything that escapes deck init (bad slide data from a share link,
-    // fetch failures, renderer bugs) must surface as a message, not a
-    // forever-spinner.
     console.error('Deck initialization failed', error);
     try {
       renderLoadError(error);
     } catch {
-      // slidesRoot unavailable — nothing more we can do visually.
+      // slidesRoot unavailable
     }
   })
   .finally(hideLoadingOverlay);
 
-// Note: Main initialization logic is in initDeckWithTheme() at bottom of file
-// (old initDeck() removed to avoid duplication)
-
 async function loadAndApplyTheme() {
-  const params = new URLSearchParams(window.location.search);
-  const themeParamProvided = params.has('theme');
+  const themeParamProvided = Boolean(getParam('theme'));
   const storedTheme = getCurrentTheme();
   if (storedTheme && !themeParamProvided) {
     applyTheme(storedTheme);
@@ -268,7 +259,7 @@ async function loadAndApplyTheme() {
   try {
     const theme = await loadTheme(themePath);
     applyTheme(theme);
-    setCurrentTheme(theme, { source: themePath });
+    setCurrentTheme(theme, { source: themePath, persist: !themeParamProvided });
     syncThemeSelectUI();
   } catch (error) {
     console.warn('Unable to load custom theme, using defaults.', error);
@@ -290,48 +281,24 @@ function resolveThemePath() {
   return `/themes/${themeParam}.json`;
 }
 
-function initDeckName() {
-  const deckNameEl = document.getElementById('deck-name');
-  const deckNameText = document.getElementById('deck-name-text');
-  if (!deckNameEl || !deckNameText) return;
-
-  // Update deck name display
-  updateDeckNameDisplay();
-
-  // Click to rename
-  deckNameEl.addEventListener('click', renameDeck);
-}
-
-function updateDeckNameDisplay() {
-  const deckNameEl = document.getElementById('deck-name');
-  const deckNameText = document.getElementById('deck-name-text');
-  if (!deckNameText || !deckNameEl) return;
-
-  let name = 'Untitled deck';
-
+function getCurrentDeckDisplayName() {
   if (activeDeckId) {
-    // Get name from localStorage
     try {
       const key = `${DECK_STORAGE_PREFIX}${encodeURIComponent(activeDeckId)}`;
       const payload = JSON.parse(localStorage.getItem(key) || '{}');
-      name = payload.meta?.name || deriveDeckName(slides);
+      if (payload.meta?.name) return payload.meta.name;
     } catch {
-      name = deriveDeckName(slides);
+      // fall through
     }
-  } else {
-    name = deriveDeckName(slides);
   }
+  return deriveDeckName(slides);
+}
 
-  // Hide deck name if it's untitled
-  if (name === 'Untitled deck') {
-    deckNameEl.hidden = true;
-  } else {
-    deckNameEl.hidden = false;
-    deckNameText.textContent = name;
-  }
-
-  document.title = `${name} - Slide-o-Matic`;
+function updateDeckNameDisplay() {
+  const name = getCurrentDeckDisplayName();
+  document.title = `${name} — Slide-o-Matic`;
   updateDeckPageMeta(name);
+  syncDeckTitleInput(name === 'Untitled deck' ? '' : name);
 }
 
 function updateDeckPageMeta(name) {
@@ -350,40 +317,19 @@ function setMetaContent(selector, content) {
   if (meta) meta.setAttribute('content', content);
 }
 
-function renameDeck() {
-  if (!activeDeckId) {
-    showHudStatus('Save as copy first to rename', 'info');
-    setTimeout(hideHudStatus, 2000);
-    return;
-  }
-
-  const currentName = document.getElementById('deck-name-text')?.textContent || 'Untitled deck';
-  const newName = window.prompt('Rename deck:', currentName);
-
-  if (!newName || newName.trim() === '' || newName === currentName) return;
-
-  try {
-    const key = `${DECK_STORAGE_PREFIX}${encodeURIComponent(activeDeckId)}`;
-    const payload = JSON.parse(localStorage.getItem(key) || '{}');
-    payload.meta = {
-      ...(payload.meta || {}),
-      name: newName.trim(),
-      updatedAt: Date.now(),
-    };
-    localStorage.setItem(key, JSON.stringify(payload));
+function renameActiveDeck(rawName) {
+  const trimmed = (rawName || '').trim();
+  const nextName = trimmed || deriveDeckName(slides);
+  const saved = persistSlides({
+    silent: true,
+    customName: trimmed ? nextName : null,
+  });
+  if (saved) {
     updateDeckNameDisplay();
-    showHudStatus('✓ Deck renamed', 'success');
-    setTimeout(hideHudStatus, 1500);
-  } catch (error) {
-    console.error('Failed to rename deck:', error);
-    showHudStatus('✏️ Rename did not stick. Try again', 'error');
-    setTimeout(hideHudStatus, 2000);
   }
 }
 
 let saveStatusTimeout = null;
-
-
 
 function showSaveStatus(state = 'saved') {
   const saveStatus = document.getElementById('save-status');
@@ -393,7 +339,7 @@ function showSaveStatus(state = 'saved') {
   clearTimeout(saveStatusTimeout);
 
   if (state === 'saving') {
-    saveText.textContent = 'Saving...';
+    saveText.textContent = 'Saving…';
     saveStatus.setAttribute('data-state', 'saving');
     saveStatus.hidden = false;
   } else if (state === 'saved') {
@@ -401,15 +347,15 @@ function showSaveStatus(state = 'saved') {
     saveStatus.setAttribute('data-state', 'saved');
     saveStatus.hidden = false;
 
-    // Auto-hide after 2 seconds
     saveStatusTimeout = setTimeout(() => {
       saveStatus.hidden = true;
       saveStatus.removeAttribute('data-state');
-    }, 2000);
+    }, 1800);
+  } else if (state === 'error') {
+    saveStatus.hidden = true;
+    saveStatus.removeAttribute('data-state');
   }
 }
-
-// deriveDeckName() now imported from utils.js
 
 async function loadAutoLinks() {
   try {
@@ -434,26 +380,31 @@ async function loadAutoLinks() {
   }
 }
 
-
-
+let activeDrawerTab = 'slide';
 
 function toggleEditDrawer() {
   if (!editDrawerInstance) return false;
-  if (editDrawerInstance.isOpen) {
+  if (editDrawerInstance.isOpen && activeDrawerTab === 'slide') {
     closeDrawer(editDrawerInstance);
   } else {
-    openEditDrawer();
+    openEditDrawer('slide');
   }
   return Boolean(editDrawerInstance?.isOpen);
 }
 
-/**
- * The drawer has two faces: the slide in front of you, and the deck as a
- * whole. Switching is cheap — both panels live in the drawer, only one is
- * visible — and the ‹ › + cluster belongs to the slide face only.
- */
+function toggleDeckPanel() {
+  if (!editDrawerInstance) return false;
+  if (editDrawerInstance.isOpen && activeDrawerTab === 'deck') {
+    closeDrawer(editDrawerInstance);
+  } else {
+    openEditDrawer('deck');
+  }
+  return Boolean(editDrawerInstance?.isOpen);
+}
+
 function setDrawerTab(tab = 'slide') {
   const isDeck = tab === 'deck';
+  activeDrawerTab = isDeck ? 'deck' : 'slide';
   const slideTab = document.getElementById('drawer-tab-slide');
   const deckTab = document.getElementById('drawer-tab-deck');
   const content = document.getElementById('edit-drawer-content');
@@ -476,6 +427,8 @@ function setDrawerTab(tab = 'slide') {
   if (title) title.textContent = isDeck ? 'Deck settings' : 'Edit Slide';
 
   if (isDeck) {
+    renderDeckThemeControls(getEditDrawerContext());
+    syncDeckTitleInput(getCurrentDeckDisplayName() === 'Untitled deck' ? '' : getCurrentDeckDisplayName());
     refreshAiStatus({ getApiKey: getGeminiApiKey });
   }
 }
@@ -483,46 +436,60 @@ function setDrawerTab(tab = 'slide') {
 function openEditDrawer(tab = 'slide') {
   if (!editDrawerInstance) return;
   setDrawerTab(tab);
-  // Pre-render the form BEFORE opening to avoid DOM manipulation during animation
   renderEditForm(getEditDrawerContext());
   openDrawer(editDrawerInstance);
 }
 
-// Double-click any text on a slide to edit that exact bit: the drawer opens
-// pre-focused on the matching field. The 80/20 of in-place editing, no
-// contenteditable round-tripping. Desktop only by nature (no touch dblclick).
+// Double-click any text on a slide (or specific frame) to edit that exact field
 document.addEventListener('dblclick', (event) => {
   if (document.body.dataset.mode === 'overview') return;
   if (!(event.target instanceof Element)) return;
   if (!event.target.closest('.slide.is-active')) return;
-  if (event.target.closest('.badge, a, img, button, input, textarea')) return;
+  if (event.target.closest('.badge, a, img, button, input, textarea, .slide__frame-rail')) return;
   const textEl = event.target.closest('h1, h2, h3, blockquote, cite, p, li, figcaption');
   if (!textEl) return;
 
-  const slideEl = event.target.closest('.slide');
-  const isTitle = slideEl.classList.contains('slide--title');
-  const isQuote = slideEl.classList.contains('slide--quote');
+  const frameEl = event.target.closest('.slide__frame');
+  if (frameEl) {
+    const fIdx = Number.parseInt(frameEl.getAttribute('data-frame-index') || '0', 10);
+    if (!Number.isNaN(fIdx) && fIdx !== currentFrameIndex) {
+      setActiveFrame(fIdx, { scroll: false });
+    }
+  }
+
+  const scopeEl = frameEl || event.target.closest('.slide');
+  const isTitle = scopeEl.classList.contains('slide--title');
+  const isQuote = scopeEl.classList.contains('slide--quote');
   const pillarEl = event.target.closest('.pillar');
   const splitLeftEl = event.target.closest('.slide__column--left');
   const splitRightEl = event.target.closest('.slide__column--right');
   let field = 'body';
   if (pillarEl) {
-    const pillars = Array.from(slideEl.querySelectorAll('.pillar'));
+    const pillars = Array.from(scopeEl.querySelectorAll('.pillar'));
     const pIdx = Math.max(0, pillars.indexOf(pillarEl));
     field = textEl.matches('h3') ? `pillars.${pIdx}.title` : `pillars.${pIdx}.copy`;
   } else if (splitLeftEl) {
     field = textEl.matches('h3') ? 'left.headline' : 'left.body';
   } else if (splitRightEl) {
     field = textEl.matches('h3') ? 'right.headline' : 'right.body';
-  } else if (textEl.matches('h1')) field = isTitle ? 'title' : 'headline';
-  else if (textEl.matches('h2')) field = 'headline';
-  else if (textEl.matches('blockquote')) field = 'quote';
-  else if (textEl.matches('cite')) field = 'attribution';
-  else if (isTitle) field = 'subtitle';
-  else if (isQuote) field = 'attribution';
+  } else if (textEl.matches('figcaption')) {
+    field = 'caption';
+  } else if (textEl.matches('h1')) {
+    field = isTitle ? 'title' : 'headline';
+  } else if (textEl.matches('h2')) {
+    field = 'headline';
+  } else if (textEl.matches('blockquote')) {
+    field = 'quote';
+  } else if (textEl.matches('cite')) {
+    field = 'attribution';
+  } else if (isTitle) {
+    field = 'subtitle';
+  } else if (isQuote) {
+    field = 'attribution';
+  }
 
   event.preventDefault();
-  openEditDrawer();
+  openEditDrawer('slide');
   setTimeout(() => {
     const target = document.getElementById(`quick-edit-${field}`)
       || document.querySelector('#edit-drawer-content input[type="text"], #edit-drawer-content textarea');
@@ -530,11 +497,11 @@ document.addEventListener('dblclick', (event) => {
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
       target.select();
     }
-  }, 400);
+  }, 260);
 });
 
 // ═══════════════════════════════════════════════════════════════════════
-// VOICE FAB: hold to speak, release to get a slide
+// VOICE FAB: tap to toggle OR hold (>350ms) to push-to-talk + keyboard
 // ═══════════════════════════════════════════════════════════════════════
 
 function syncVoiceFabVisibility() {
@@ -558,10 +525,10 @@ function initVoiceFab() {
   syncVoiceFabVisibility();
   window.addEventListener('slideomatic:apikey-changed', handleApiKeyChanged);
 
-  if (!canRecordSpeech()) {
-    return;
-  }
+  if (!canRecordSpeech()) return;
 
+  let pointerDownAt = 0;
+  let tapRecordingActive = false;
   let holdActive = false;
   let busyPoll = null;
 
@@ -571,15 +538,34 @@ function initVoiceFab() {
       if (!isVoiceBusy()) {
         clearInterval(busyPoll);
         busyPoll = null;
+        tapRecordingActive = false;
         fab.classList.remove('is-holding', 'is-recording', 'is-processing');
       }
-    }, 400);
+    }, 350);
+  };
+
+  const stopTake = () => {
+    holdActive = false;
+    tapRecordingActive = false;
+    fab.classList.remove('is-holding', 'is-recording');
+    fab.classList.add('is-processing');
+    vibrate('medium');
+    stopVoiceRecording();
+    settleWhenDone();
   };
 
   const onDown = (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
+
+    // Second tap stops an active tap-to-record take
+    if (tapRecordingActive) {
+      stopTake();
+      return;
+    }
+
     if (isVoiceBusy()) return;
+    pointerDownAt = performance.now();
     holdActive = true;
     fab.classList.add('is-holding', 'is-recording');
     vibrate('light');
@@ -589,30 +575,48 @@ function initVoiceFab() {
 
   const onUp = () => {
     if (!holdActive) return;
+    const heldMs = performance.now() - pointerDownAt;
     holdActive = false;
-    fab.classList.remove('is-holding', 'is-recording');
-    fab.classList.add('is-processing');
-    vibrate('medium');
-    stopVoiceRecording();
-    settleWhenDone();
+    fab.classList.remove('is-holding');
+
+    // Quick tap (<350ms): stay recording in hands-free toggle mode until tapped again
+    if (heldMs < 350) {
+      tapRecordingActive = true;
+      return;
+    }
+
+    // Long press: release finishes and submits
+    stopTake();
   };
 
   fab.addEventListener('pointerdown', onDown);
   fab.addEventListener('pointerup', onUp);
-  fab.addEventListener('pointercancel', onUp);
-  // A mouse dragging off the button then releasing still finishes the take
-  fab.addEventListener('lostpointercapture', onUp);
+  fab.addEventListener('pointercancel', () => {
+    if (holdActive || tapRecordingActive) stopTake();
+  });
+  fab.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (tapRecordingActive) {
+        stopTake();
+      } else if (!isVoiceBusy()) {
+        tapRecordingActive = true;
+        fab.classList.add('is-recording');
+        vibrate('light');
+        startVoiceRecording('add');
+      }
+    }
+  });
 }
 
 initVoiceFab();
-
-
-
 
 function getEditDrawerContext() {
   return {
     getSlides: () => slides,
     getCurrentIndex: () => currentIndex,
+    getCurrentFrameIndex: () => currentFrameIndex,
+    setActiveFrame,
     updateSlide: (index, slide) => {
       slides[index] = slide;
     },
@@ -640,10 +644,13 @@ function getKeyboardContext() {
     toggleOverview,
     toggleSpeakerNotes,
     setActiveSlide,
+    stepNext,
+    stepPrev,
+    stepVertical,
     getCurrentIndex: () => currentIndex,
     getSlideCount: () => slideElements.length,
     toggleEditDrawer,
-    openDeckPanel: () => openEditDrawer('deck'),
+    openDeckPanel: () => toggleDeckPanel(),
     toggleVoiceRecording,
     openSettingsModal,
     closeSettingsModal,
@@ -651,8 +658,12 @@ function getKeyboardContext() {
     toggleSlideIndex,
     toggleHud: () => toggleHudHidden(),
     toggleRadio: () => document.getElementById('hud-radio-btn')?.click(),
+    randomizeTheme,
+    undo: () => undoSlides(),
+    redo: () => redoSlides(),
   };
 }
+
 const createdEditDrawer = createDrawer({
   id: 'edit-drawer',
   onOpen: () => {
@@ -662,7 +673,6 @@ const createdEditDrawer = createDrawer({
       editBtn.classList.add('is-active');
       editBtn.setAttribute('aria-pressed', 'true');
     }
-    // renderEditForm is now called before opening for smooth animation
     editDrawerInstance.element.querySelectorAll('.edit-drawer__close').forEach((closeBtn) => {
       if (closeBtn.dataset.listenerAttached) return;
       closeBtn.addEventListener('click', () => closeDrawer(editDrawerInstance));
@@ -681,16 +691,13 @@ const createdEditDrawer = createDrawer({
 });
 setEditDrawerInstance(createdEditDrawer);
 
-
-
-
-
-
-// Initialize theme drawer on deck init
 async function initDeckWithTheme() {
-  // Initialize DOM references first
   initDomRefs();
-  
+
+  // Initialize password modal BEFORE loadSlides() so locked /s/:slug shares
+  // show our warm custom modal instead of falling back to window.prompt().
+  initSharePasswordModal();
+
   await loadAndApplyTheme();
   await loadAutoLinks();
   syncThemeSelectUI();
@@ -720,8 +727,6 @@ async function initDeckWithTheme() {
     return;
   }
 
-  // _schema and junk entries are stripped in setSlides(), so slides ↔ DOM
-  // elements stay index-aligned for editing and navigation.
   updateTotalCounter(slides.length);
 
   if (slides.length === 0) {
@@ -757,7 +762,6 @@ async function initDeckWithTheme() {
     uploadInput.addEventListener('change', handleDeckUpload);
   }
 
-  // Accept dropped .sld, .som, .deck, .json, or image files anywhere on the stage
   document.addEventListener('dragover', (event) => {
     if (event.dataTransfer?.types?.includes('Files')) {
       event.preventDefault();
@@ -767,7 +771,6 @@ async function initDeckWithTheme() {
     if (event.defaultPrevented) return;
     const files = Array.from(event.dataTransfer?.files || []);
     if (!files.length) return;
-    // Always prevent browser navigation when files are dropped onto the window
     event.preventDefault();
     const deckFile = files.find(
       (f) => /\.(sld|som|deck|json)$/i.test(f.name) || f.type === 'application/json'
@@ -782,7 +785,6 @@ async function initDeckWithTheme() {
     }
   });
 
-  // PWA File Handlers API: open .som / .deck / .json files launched from OS Finder
   if ('launchQueue' in window && window.launchQueue && typeof window.launchQueue.setConsumer === 'function') {
     window.launchQueue.setConsumer(async (launchParams) => {
       const handle = launchParams?.files?.[0];
@@ -806,6 +808,12 @@ async function initDeckWithTheme() {
     getSlides: () => slides,
     insertSlideAt,
     replaceSlideAt,
+    replaceAllSlides: (nextSlides) => {
+      pushUndoSnapshot();
+      setSlides(nextSlides);
+      reloadDeck({ targetIndex: 0, targetFrame: 0 });
+      persistSlides();
+    },
     setActiveSlide,
     setOverviewCursor,
     updateSlide: (index, slide) => { slides[index] = slide; },
@@ -813,13 +821,6 @@ async function initDeckWithTheme() {
   });
 
   initCheatConsole();
-
-  const homeBtn = document.getElementById('home-btn');
-  if (homeBtn) {
-    homeBtn.addEventListener('click', () => {
-      setActiveSlide(0);
-    });
-  }
 
   const drawerTabs = Array.from(document.querySelectorAll('[data-drawer-tab]'));
   drawerTabs.forEach((btn, idx) => {
@@ -837,6 +838,7 @@ async function initDeckWithTheme() {
       }
       if (targetIdx !== null) {
         event.preventDefault();
+        event.stopPropagation();
         const nextBtn = drawerTabs[targetIdx];
         if (nextBtn instanceof HTMLElement) {
           setDrawerTab(nextBtn.dataset.drawerTab);
@@ -846,28 +848,11 @@ async function initDeckWithTheme() {
     });
   });
 
-  const helpBtn = document.getElementById('help-btn');
-  if (helpBtn) {
-    helpBtn.addEventListener('click', openKeyboardHelp);
-  }
+  document.getElementById('help-btn')?.addEventListener('click', openKeyboardHelp);
+  document.getElementById('overview-btn')?.addEventListener('click', toggleOverview);
+  document.getElementById('hud-edit-btn')?.addEventListener('click', () => toggleEditDrawer());
+  document.getElementById('hud-share-btn')?.addEventListener('click', () => openShareModal());
 
-  const overviewBtn = document.getElementById('overview-btn');
-  if (overviewBtn) {
-    overviewBtn.addEventListener('click', toggleOverview);
-  }
-
-  // Persistent edit trigger: the only other way in is the auto-open
-  // ?open=edit param (skipped on mobile, see handleInitialIntent) or the
-  // E keyboard shortcut, neither of which a phone user can reach after
-  // closing the drawer once.
-  const hudEditBtn = document.getElementById('hud-edit-btn');
-  if (hudEditBtn) {
-    hudEditBtn.addEventListener('click', () => toggleEditDrawer());
-  }
-
-  // Flip slides without leaving the editor — setActiveSlide re-renders the
-  // open edit form (navigation.js), so these just move the deck under it.
-  // On mobile the full-bleed drawer buries every other nav control.
   document.getElementById('edit-nav-prev')?.addEventListener('click', () => {
     setActiveSlide(currentIndex - 1);
   });
@@ -875,16 +860,9 @@ async function initDeckWithTheme() {
     setActiveSlide(currentIndex + 1);
   });
   document.getElementById('edit-nav-add')?.addEventListener('click', () => {
-    const newSlide = getSlideTemplate('standard');
-    if (!newSlide) return;
-    insertSlideAt(currentIndex + 1, newSlide, { activate: true });
-    showHudStatus('✨ New slide added', 'success');
-    setTimeout(hideHudStatus, 1600);
+    toggleAddSlidePopover(getEditDrawerContext());
   });
 
-  // Help modal hint rows double as tappable shortcuts on mobile, since a
-  // phone user can't press E/O/T/H/N. Close the modal after firing so the
-  // action's own UI (drawer, overview, etc.) is what the user sees next.
   const hintActions = {
     edit: () => toggleEditDrawer(),
     deck: () => openEditDrawer('deck'),
@@ -894,6 +872,7 @@ async function initDeckWithTheme() {
     hud: () => toggleHudHidden(),
     notes: () => toggleSpeakerNotes(),
     voice: () => toggleVoiceRecording('add'),
+    shuffle: () => randomizeTheme(),
   };
   document.querySelectorAll('[data-hint-action]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -910,6 +889,7 @@ async function initDeckWithTheme() {
     downloadPdf: () => handleDownloadPdf(getEditDrawerContext()),
     triggerDeckUpload: () => document.getElementById('deck-upload')?.click(),
     randomizeTheme,
+    onRenameDeck: renameActiveDeck,
     openStudioConsole: () => {
       if (editDrawerInstance?.isOpen) {
         closeDrawer(editDrawerInstance, { restoreFocus: false });
@@ -920,51 +900,39 @@ async function initDeckWithTheme() {
     getApiKey: getGeminiApiKey,
   });
 
-  // Initialize deck name display and rename functionality
-  initDeckName();
-
-  // Initialize theme drawer
+  updateDeckNameDisplay();
   initThemeDrawer();
+  renderDeckThemeControls(getEditDrawerContext());
 
-  // Show intro modal on first visit
-  showIntroModalIfFirstVisit();
-
-  // Show keyboard hints on first visit
-  showKeyboardHintsIfFirstVisit();
-
-  // Initialize slide index (jump to any slide with I key)
   initSlideIndex({
     getSlides: () => slides,
     getCurrentIndex: () => currentIndex,
     setActiveSlide,
   });
 
-  // Initialize share modal
-initShareModal();
-initSharePasswordModal();
+  initShareModal();
 
-  // Initialize speaker notes
-  initSpeakerNotes();
+  initSpeakerNotes({
+    onStepSlide: (delta) => setActiveSlide(currentIndex + delta),
+    onStepFrame: (delta) => stepVertical(delta),
+  });
 
   if (slides.length > 0) {
-    setActiveSlide(0);
+    setActiveSlide(0, 0);
   }
   updateOverviewButton();
   setOverviewCursor(currentIndex);
   initBrowserHistory();
   handleInitialIntent();
-
 }
 
-// The overlay is opaque and z-indexed over everything, so every exit path —
-// success, load error, empty deck, thrown exception — must end up here.
 function hideLoadingOverlay() {
   const loadingOverlay = document.getElementById('loading-overlay');
   if (loadingOverlay) {
     loadingOverlay.classList.add('is-loaded');
     setTimeout(() => {
       loadingOverlay.remove();
-    }, 1000); // Remove from DOM after transition
+    }, 650);
   }
 }
 
@@ -973,25 +941,14 @@ function handleInitialIntent() {
   if (!openIntent) return;
 
   requestAnimationFrame(() => {
-    if (openIntent === 'theme') {
-      openEditDrawer('slide');
-      const themeAcc = document.querySelector('#edit-drawer-content .accordion--theme');
-      if (themeAcc) themeAcc.classList.add('is-open');
+    if (openIntent === 'theme' || openIntent === 'deck') {
+      openEditDrawer('deck');
     } else if (openIntent === 'settings') {
       openSettingsModal();
-    } else if (openIntent === 'deck') {
-      openEditDrawer('deck');
     } else if (openIntent === 'edit') {
-      // On a narrow phone screen, a full-width drawer slamming open over the
-      // very first slide a mobile visitor sees is a bad first impression —
-      // and worse, dead-ends them once they close it (no other reachable
-      // trigger existed before the HUD edit button). Skip the auto-open on
-      // mobile; the "open=edit" links from index.html (Start blank,
-      // templates, JSON restore) still work everywhere else, and mobile
-      // users can always reach editing via the HUD's persistent Edit button.
       const isMobileViewport = window.matchMedia('(max-width: 768px)').matches;
       if (!isMobileViewport) {
-        openEditDrawer();
+        openEditDrawer('slide');
       }
     }
   });
@@ -1001,14 +958,20 @@ let toggleHudHidden = () => {};
 
 function initHudControls() {
   const hud = document.querySelector('.hud');
+  const restoreBtn = document.getElementById('hud-restore-btn');
   if (!hud) return;
 
   const autoHideQuery = window.matchMedia('(max-width: 1024px)');
   const HIDE_DELAY = 2800;
   let hideTimeout = null;
   let lastInteraction = 0;
-  // Presenter-toggled hide (H key): wins over every auto-reveal below
   let manuallyHidden = false;
+
+  const syncRestorePill = () => {
+    if (restoreBtn) {
+      restoreBtn.hidden = !manuallyHidden;
+    }
+  };
 
   const hideHud = () => {
     if (!autoHideQuery.matches) return;
@@ -1035,83 +998,74 @@ function initHudControls() {
     hud.dataset.hidden = manuallyHidden ? 'true' : 'false';
     setRadioDockHidden(manuallyHidden);
     document.getElementById('voice-fab')?.setAttribute('data-hidden', manuallyHidden ? 'true' : 'false');
+    syncRestorePill();
     if (!manuallyHidden && autoHideQuery.matches) scheduleHide();
   };
 
-  const prevBtn = document.getElementById('hud-prev-btn');
-  if (prevBtn) {
-    prevBtn.addEventListener('click', () => {
-      setActiveSlide(currentIndex - 1);
-      revealHud();
-    });
-  }
+  restoreBtn?.addEventListener('click', () => {
+    if (manuallyHidden) toggleHudHidden();
+  });
 
-  const nextBtn = document.getElementById('hud-next-btn');
-  if (nextBtn) {
-    nextBtn.addEventListener('click', () => {
-      setActiveSlide(currentIndex + 1);
-      revealHud();
-    });
-  }
+  document.getElementById('hud-prev-btn')?.addEventListener('click', () => {
+    stepPrev();
+    revealHud();
+  });
 
-  // The counter is the way home now: a stage bar has room for one obvious
-  // "start again", and the number already in view is the honest place for it.
-  const hudCounter = document.getElementById('hud-counter');
-  if (hudCounter) {
-    const goHome = () => {
-      setActiveSlide(0);
-      revealHud();
-    };
-    hudCounter.addEventListener('click', goHome);
-    hudCounter.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        goHome();
-      }
-    });
-  }
+  document.getElementById('hud-next-btn')?.addEventListener('click', () => {
+    stepNext();
+    revealHud();
+  });
 
-  // Discoverable counterpart to the `H` shortcut. Touch users have no
-  // keyboard, so the hint has to live somewhere they can tap.
-  const hideHudBtn = document.getElementById('hud-hide-btn');
-  if (hideHudBtn) {
-    hideHudBtn.addEventListener('click', () => toggleHudHidden());
-  }
+  // Clicking the slide counter opens the Jump List (I)
+  document.getElementById('hud-counter')?.addEventListener('click', () => {
+    toggleSlideIndex();
+  });
 
-  // Screen-edge tap zones, mobile only (see css/ui.css): a visible signifier
-  // that swiping/tapping the edges moves slides, since the HUD arrows are
-  // small and easy to miss on a phone.
-  const edgePrevBtn = document.getElementById('edge-nav-prev');
-  if (edgePrevBtn) {
-    edgePrevBtn.addEventListener('click', () => {
-      setActiveSlide(currentIndex - 1);
-      revealHud();
-    });
-  }
+  document.getElementById('hud-hide-btn')?.addEventListener('click', () => toggleHudHidden());
 
-  const edgeNextBtn = document.getElementById('edge-nav-next');
-  if (edgeNextBtn) {
-    edgeNextBtn.addEventListener('click', () => {
-      setActiveSlide(currentIndex + 1);
-      revealHud();
-    });
-  }
+  document.getElementById('edge-nav-prev')?.addEventListener('click', () => {
+    stepPrev();
+    revealHud();
+  });
 
-  // Clickable progress bar - jump to slide by clicking position
+  document.getElementById('edge-nav-next')?.addEventListener('click', () => {
+    stepNext();
+    revealHud();
+  });
+
+  // Progress bar: click AND pointer-drag scrubbing + keyboard stepping
   const progressEl = document.getElementById('hud-progress');
   if (progressEl) {
+    let scrubbing = false;
     const jumpToProgressPosition = (clientX) => {
       if (!slideElements.length) return;
       const rect = progressEl.getBoundingClientRect();
+      if (!rect.width) return;
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const targetIndex = Math.round(ratio * (slideElements.length - 1));
-      setActiveSlide(targetIndex);
+      if (targetIndex !== currentIndex) {
+        setActiveSlide(targetIndex, 0);
+      }
       revealHud();
     };
 
-    progressEl.addEventListener('click', (e) => {
+    progressEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      scrubbing = true;
+      progressEl.setPointerCapture?.(e.pointerId);
       jumpToProgressPosition(e.clientX);
     });
+
+    progressEl.addEventListener('pointermove', (e) => {
+      if (!scrubbing) return;
+      jumpToProgressPosition(e.clientX);
+    });
+
+    const endScrub = () => {
+      scrubbing = false;
+    };
+    progressEl.addEventListener('pointerup', endScrub);
+    progressEl.addEventListener('pointercancel', endScrub);
 
     progressEl.addEventListener('keydown', (event) => {
       if (!slideElements.length) return;
@@ -1143,7 +1097,8 @@ function initHudControls() {
       }
 
       event.preventDefault();
-      setActiveSlide(targetIndex);
+      event.stopPropagation();
+      setActiveSlide(targetIndex, 0);
       revealHud();
     });
   }
@@ -1157,15 +1112,9 @@ function initHudControls() {
   };
 
   window.addEventListener('wheel', handleInteraction, { passive: true });
-
-  const attachScrollListener = (target) => {
-    if (!target || typeof target.addEventListener !== 'function') return;
-    target.addEventListener('scroll', handleInteraction, { passive: true });
-  };
-
-  attachScrollListener(window);
-  attachScrollListener(document);
-  attachScrollListener(slidesRoot);
+  window.addEventListener('scroll', handleInteraction, { passive: true });
+  document.addEventListener('scroll', handleInteraction, { passive: true });
+  slidesRoot?.addEventListener('scroll', handleInteraction, { passive: true });
   window.addEventListener('pointerdown', handleInteraction, { passive: true });
   window.addEventListener('touchstart', handleInteraction, { passive: true });
   window.addEventListener('keydown', handleInteraction);
@@ -1190,7 +1139,7 @@ function initHudControls() {
 
   hud.addEventListener('mouseleave', scheduleHide);
 
-  // Initial state
+  syncRestorePill();
   if (autoHideQuery.matches) {
     revealHud();
   } else {
@@ -1201,9 +1150,6 @@ function initHudControls() {
 // ═══════════════════════════════════════════════════════════════════════════
 // BROWSER HISTORY SUPPORT
 // ═══════════════════════════════════════════════════════════════════════════
-// Push slide changes to browser history so the back button navigates
-// between slides instead of leaving the presentation entirely.
-// ═══════════════════════════════════════════════════════════════════════════
 
 let historyInitialized = false;
 
@@ -1211,21 +1157,17 @@ function initBrowserHistory() {
   if (historyInitialized) return;
   historyInitialized = true;
 
-  // Replace current state with slide 0
   window.history.replaceState({ slide: 0 }, '');
 
-  // Listen for popstate (browser back/forward)
   window.addEventListener('popstate', (event) => {
     if (event.state && typeof event.state.slide === 'number') {
-      setActiveSlide(event.state.slide);
+      setActiveSlide(event.state.slide, 0);
     }
   });
 }
 
-// Called from setActiveSlide hook - pushes new state when slide changes
 function pushSlideHistory(index) {
   if (!historyInitialized) return;
-  // Only push if different from current history state
   const currentState = window.history.state;
   if (currentState && currentState.slide === index) return;
   window.history.pushState({ slide: index }, '');

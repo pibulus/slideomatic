@@ -135,10 +135,23 @@ function collectDecksToTest() {
   return decks;
 }
 
+function resolveChromeExecutable() {
+  if (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH)) {
+    return process.env.PUPPETEER_EXECUTABLE_PATH;
+  }
+  const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (process.platform === 'darwin' && fs.existsSync(macChrome)) {
+    return macChrome;
+  }
+  return undefined;
+}
+
 async function runSmoke() {
   const { server, baseUrl } = await startStaticServer();
+  const executablePath = resolveChromeExecutable();
   const browser = await puppeteer.launch({
     headless: 'new',
+    ...(executablePath ? { executablePath } : {}),
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   });
 
@@ -407,14 +420,13 @@ async function runSmoke() {
 
       // Regression check: deleting a slide while a debounced edit is pending must NEVER overwrite the neighbour slide
       const deletePendingEditCheck = await page.evaluate(() => {
-        // Switch back to Slide tab on slide index 1 (second slide)
         document.getElementById('drawer-tab-slide')?.click();
         document.getElementById('edit-nav-next')?.click();
         const getSlideHeading = (idx) => {
-          const el = document.querySelectorAll('.slide')[idx];
+          const el = document.querySelectorAll('#slides > .slide')[idx];
           return el?.querySelector('h1, h2, blockquote')?.textContent?.trim() || '';
         };
-        const countBefore = document.querySelectorAll('.slide').length;
+        const countBefore = document.querySelectorAll('#slides > .slide').length;
         const neighbourBefore = getSlideHeading(2);
         const headlineInput = document.querySelector('[data-field="headline"], [data-field="title"]');
         if (headlineInput) {
@@ -423,8 +435,8 @@ async function runSmoke() {
         }
         const deleteBtn = document.getElementById('delete-slide-btn');
         deleteBtn?.click(); // arm
-        deleteBtn?.click(); // confirm delete while 3s autosave timer is still pending
-        const countAfter = document.querySelectorAll('.slide').length;
+        deleteBtn?.click(); // confirm delete while autosave timer is still pending
+        const countAfter = document.querySelectorAll('#slides > .slide').length;
         const neighbourAfter = getSlideHeading(1);
         return {
           ok:
@@ -444,10 +456,89 @@ async function runSmoke() {
         );
       }
 
-      console.log('  ✔ desktop UI interactions + visual representers + pending-autosave delete guard');
+      // Check Multi-Frame navigation, Frame Bar promotion/unwrapping, Add Slide popover, and Advanced JSON editing
+      await page.goto(`${baseUrl}/deck.html?slides=slides.json`, { waitUntil: 'networkidle0' });
+      await page.waitForSelector('.slide.is-active');
+
+      const multiFrameCheck = await page.evaluate(async () => {
+        const slides = Array.from(document.querySelectorAll('#slides > .slide'));
+        const mfIdx = slides.findIndex((el) => el.classList.contains('slide--multiframe'));
+        if (mfIdx < 0) return { ok: false, reason: 'No multi-frame slide found in slides.json' };
+
+        // Step to the multi-frame slide via slide index jump
+        document.getElementById('hud-counter')?.click();
+        const jumpBtn = document.querySelector(`.slide-index__item[data-slide-index="${mfIdx}"] button`);
+        jumpBtn?.click();
+
+        const mfEl = document.querySelectorAll('#slides > .slide')[mfIdx];
+        const frameCount = mfEl?.querySelectorAll('.slide__frame').length || 0;
+        const badgeInitial = document.querySelector('[data-counter-frame]')?.textContent?.trim();
+
+        // Click second pip in Frame Rail
+        const secondPip = mfEl?.querySelectorAll('.slide__frame-pip')[1];
+        secondPip?.click();
+        const badgeAfterPip = document.querySelector('[data-counter-frame]')?.textContent?.trim();
+
+        // Open Edit Drawer -> verify Frame Bar pills & Add Slide visual popover
+        document.getElementById('hud-edit-btn')?.click();
+        const framePillsCount = document.querySelectorAll('#edit-drawer-content [data-frame-select]').length;
+        document.getElementById('edit-nav-add')?.click();
+        const popoverOpen = Boolean(document.querySelector('#add-slide-popover.is-open'));
+        const layoutTileCount = document.querySelectorAll('#add-slide-popover [data-add-layout]').length;
+        document.getElementById('edit-nav-add')?.click(); // close popover
+
+        // Navigate to Slide 2 (flat slide), test Frame Bar + Next step promotion & removal
+        document.getElementById('hud-counter')?.click();
+        document.querySelector('.slide-index__item[data-slide-index="1"] button')?.click();
+        document.querySelector('[data-frame-action="duplicate"]')?.click();
+        const promotedMulti = document.querySelectorAll('#slides > .slide')[1]?.classList.contains('slide--multiframe');
+        document.querySelector('[data-frame-action="remove"]')?.click();
+        const unwrappedFlat = !document.querySelectorAll('#slides > .slide')[1]?.classList.contains('slide--multiframe');
+
+        // Test Advanced JSON live save
+        const jsonEditor = document.getElementById('slide-json-editor');
+        let jsonSaved = false;
+        if (jsonEditor) {
+          const parsed = JSON.parse(jsonEditor.value);
+          parsed.headline = 'Edited Via Live JSON';
+          jsonEditor.value = JSON.stringify(parsed, null, 2);
+          jsonEditor.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 560));
+          const updatedHeading = document.querySelectorAll('#slides > .slide')[1]?.querySelector('h2')?.textContent?.trim();
+          jsonSaved = updatedHeading === 'Edited Via Live JSON';
+        }
+
+        return {
+          ok: Boolean(
+            frameCount === 3 &&
+            badgeInitial === '1/3' &&
+            badgeAfterPip === '2/3' &&
+            framePillsCount === 3 &&
+            popoverOpen &&
+            layoutTileCount >= 10 &&
+            promotedMulti &&
+            unwrappedFlat &&
+            jsonSaved
+          ),
+          frameCount,
+          badgeInitial,
+          badgeAfterPip,
+          framePillsCount,
+          popoverOpen,
+          layoutTileCount,
+          promotedMulti,
+          unwrappedFlat,
+          jsonSaved,
+        };
+      });
+      if (!multiFrameCheck.ok) {
+        recordFailure('multiframe-and-editor', `Multi-frame/editor check failed: ${JSON.stringify(multiFrameCheck)}`);
+      }
+
+      console.log('  ✔ desktop UI interactions + multi-frame engine + visual popover + live JSON + delete guard');
     }
 
-    // 4. Mobile viewport (375×812) HUD & one-thumb drawer check
+    // 4. Mobile viewport (375×812) HUD, Hide/Restore pill & one-thumb drawer check
     {
       await page.setViewport({ width: 375, height: 812, isMobile: true, hasTouch: true });
       await page.goto(`${baseUrl}/deck.html?slides=guide.json`, { waitUntil: 'networkidle0' });
@@ -466,17 +557,33 @@ async function runSmoke() {
         const docOverflow = document.documentElement.scrollWidth > window.innerWidth;
         const edgePrev = document.getElementById('edge-nav-prev');
         const edgeStyle = edgePrev ? getComputedStyle(edgePrev).display : 'none';
+
+        // Test Hide HUD -> Restore pill escapes trap cleanly
+        document.getElementById('hud-hide-btn')?.click();
+        const restoreBtn = document.getElementById('hud-restore-btn');
+        const restoreShown = Boolean(restoreBtn && !restoreBtn.hidden);
+        restoreBtn?.click();
+        const hudRestored = hud?.dataset.hidden === 'false' && Boolean(restoreBtn?.hidden);
+
         return {
           hudFitsViewport: Boolean(hudRect && hudRect.right <= window.innerWidth && hudRect.left >= 0),
           docOverflow,
           edgeNavVisible: edgeStyle !== 'none',
+          restoreShown,
+          hudRestored,
         };
       });
 
-      if (!mobileMetrics.hudFitsViewport || mobileMetrics.docOverflow || !mobileMetrics.edgeNavVisible) {
+      if (
+        !mobileMetrics.hudFitsViewport ||
+        mobileMetrics.docOverflow ||
+        !mobileMetrics.edgeNavVisible ||
+        !mobileMetrics.restoreShown ||
+        !mobileMetrics.hudRestored
+      ) {
         recordFailure('mobile-375x812', `Mobile layout metrics failed: ${JSON.stringify(mobileMetrics)}`);
       }
-      console.log('  ✔ mobile viewport (375×812) HUD & edge-nav layout');
+      console.log('  ✔ mobile viewport (375×812) HUD, hide/restore pill & edge-nav layout');
     }
 
     await page.close();

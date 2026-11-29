@@ -172,6 +172,7 @@ export default async (request, context) => {
   }
 
   let meta = null;
+  let metaNotFound = false;
   try {
     const metaEndpoint = new URL(`/.netlify/functions/share?id=${encodeURIComponent(slug)}&meta=1`, url.origin);
     const metaRes = await fetch(metaEndpoint.toString(), {
@@ -179,12 +180,23 @@ export default async (request, context) => {
     });
     if (metaRes.ok) {
       meta = await metaRes.json();
+    } else if (metaRes.status === 404) {
+      metaNotFound = true;
     }
   } catch (error) {
     console.warn('Unable to load share OG metadata', error);
   }
 
   if (!meta) {
+    if (metaNotFound) {
+      const headers = new Headers(upstreamResponse.headers);
+      headers.set('cache-control', 'no-store');
+      return new Response(upstreamResponse.body, {
+        status: 404,
+        statusText: 'Not Found',
+        headers,
+      });
+    }
     return upstreamResponse;
   }
 

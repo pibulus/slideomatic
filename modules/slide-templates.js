@@ -124,6 +124,14 @@ export function getSlideTemplate(type) {
       ],
       body: ['Describe how these typefaces support the system.'],
       font: 'sans'
+    },
+    graph: {
+      type: 'graph',
+      badge: 'Chart',
+      headline: 'Visual Data Plate',
+      description: 'Describe the chart or comparison to illustrate.',
+      image: { src: '', alt: 'Editorial data visualization' },
+      font: 'sans'
     }
   };
 

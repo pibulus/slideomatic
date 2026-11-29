@@ -38,7 +38,7 @@ function handleRandomTheme() {
     loadThemeIntoEditor();
     persistSlides({ silent: true });
 
-    showHudStatus('✓ Theme shuffled', 'success');
+    showHudStatus('Theme shuffled', 'success');
     setTimeout(hideHudStatus, 1400);
   } catch (error) {
     showHudStatus(error.message || 'Could not shuffle theme', 'error');
@@ -102,7 +102,7 @@ function resolveBaseThemePath(source = '') {
   while (value.startsWith('random:')) {
     value = value.slice(7).trim();
   }
-  return value;
+  return value.replace(/^\/+/, '');
 }
 
 function getThemeRandomizer(baseSource = '') {

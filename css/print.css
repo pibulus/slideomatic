@@ -1,24 +1,31 @@
 @media print {
-  /* Hide UI elements */
+  /* Hide all interactive shell chrome */
   .hud,
+  .hud-restore-btn,
+  .edge-nav,
+  .voice-fab,
+  .radio-dock,
   .edit-drawer,
+  .cheat-console,
+  .grain-overlay,
+  .slide__frame-rail,
+  .slide__frame-cue,
+  .slide-index,
+  .notes-modal,
   .settings-modal,
   .share-modal,
   .hints-modal,
+  .image-modal,
   .toast-container,
+  .loading-overlay,
   .image-placeholder__magic-btn,
   .slide__image-caption,
-  #deck-upload,
-  #home-btn,
-  #help-btn,
-  #overview-btn,
-  #share-deck-btn,
-  #deck-name {
+  #deck-upload {
     display: none !important;
   }
 
-  /* Reset body/html for printing */
-  html, body {
+  html,
+  body {
     height: auto !important;
     overflow: visible !important;
     background: var(--warm-white, #fffef7) !important;
@@ -26,7 +33,6 @@
     padding: 0 !important;
   }
 
-  /* Ensure slides print one per page */
   .slides {
     display: block !important;
     position: static !important;
@@ -38,38 +44,63 @@
 
   .slide {
     position: relative !important;
-    display: flex !important; /* Keep flex layout for centering */
+    display: flex !important;
     opacity: 1 !important;
     visibility: visible !important;
     transform: none !important;
     left: auto !important;
     top: auto !important;
+    right: auto !important;
+    bottom: auto !important;
     width: 100% !important;
-    height: 100vh !important; /* Force full page height */
+    height: 100vh !important;
     page-break-after: always !important;
     break-after: page !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    background: var(--warm-white, #fffef7) !important; /* Save ink */
+    background: var(--warm-white, #fffef7) !important;
     color: var(--warm-black, #1e1714) !important;
   }
 
-  /* Adjust typography for print */
-  .slide h1, .slide h2, .slide h3, .slide p, .slide li {
+  /* Multi-frame slides print one frame per page cleanly */
+  .slide--multiframe {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .slide__frame-track {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .slide__frame {
+    height: 100vh !important;
+    min-height: 100vh !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .slide h1,
+  .slide h2,
+  .slide h3,
+  .slide p,
+  .slide li {
     color: var(--warm-black, #1e1714) !important;
     text-shadow: none !important;
   }
 
-  /* Ensure images print well */
   .slide__image {
     max-width: 100% !important;
     max-height: 80vh !important;
     box-shadow: none !important;
     filter: none !important;
   }
-  
-  /* Handle specific slide types */
+
   .slide--split .slide__content {
     display: grid !important;
     grid-template-columns: 1fr 1fr !important;

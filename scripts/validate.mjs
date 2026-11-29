@@ -30,8 +30,10 @@ const indexableHtmlPages = [
 try {
   mandatoryFiles.forEach(assertFileExists);
   validateSlides('slides.json');
+  validateOptional('guide.json', validateSlides);
   validateTheme('theme.json');
   validateCatalog('catalog.json');
+  validateOptional('deck-collections.json', validateCollections);
   validateOptional('autolinks.json', validateAutolinks);
   validateTemplates();
   validateServiceWorker();
@@ -68,6 +70,41 @@ function validateTemplates() {
   files.forEach((name) => validateSlides(join('templates', name)));
 }
 
+function validateSlideUnit(unit, relativePath, label) {
+  if (!unit || typeof unit !== 'object') {
+    throw new Error(`${relativePath}: ${label} is not an object`);
+  }
+
+  const type = unit.type ?? 'standard';
+  if (!allowedTypes.has(type)) {
+    throw new Error(`${relativePath}: ${label} has unsupported type "${type}"`);
+  }
+
+  if (type === 'split') {
+    if (!unit.left || !unit.right) {
+      throw new Error(`${relativePath}: ${label} requires both left and right columns`);
+    }
+  }
+
+  if (type === 'gallery') {
+    if (!Array.isArray(unit.items) || !unit.items.length) {
+      throw new Error(`${relativePath}: ${label} requires a non-empty items array`);
+    }
+  }
+
+  if (type === 'pillars') {
+    if (!Array.isArray(unit.pillars) || !unit.pillars.length) {
+      throw new Error(`${relativePath}: ${label} requires a non-empty pillars array`);
+    }
+  }
+
+  if (type === 'image') {
+    if (unit.image != null && typeof unit.image !== 'object') {
+      throw new Error(`${relativePath}: ${label} has a malformed image field`);
+    }
+  }
+}
+
 function validateSlides(relativePath) {
   const raw = readJson(relativePath);
   const slides = Array.isArray(raw)
@@ -83,34 +120,33 @@ function validateSlides(relativePath) {
       throw new Error(`${relativePath}: ${label} is not an object`);
     }
 
-    const type = slide.type ?? 'standard';
-    if (!allowedTypes.has(type)) {
-      throw new Error(`${relativePath}: ${label} has unsupported type "${type}"`);
+    if (slide.frames !== undefined) {
+      if (!Array.isArray(slide.frames) || !slide.frames.length) {
+        throw new Error(`${relativePath}: ${label} requires a non-empty frames array`);
+      }
+      slide.frames.forEach((frame, frameIdx) => {
+        validateSlideUnit(frame, relativePath, `${label} frame ${frameIdx + 1}`);
+      });
+      return;
     }
 
-    if (type === 'split') {
-      if (!slide.left || !slide.right) {
-        throw new Error(`${relativePath}: ${label} requires both left and right columns`);
-      }
-    }
+    validateSlideUnit(slide, relativePath, label);
+  });
+}
 
-    if (type === 'gallery') {
-      if (!Array.isArray(slide.items) || !slide.items.length) {
-        throw new Error(`${relativePath}: ${label} requires a non-empty items array`);
+function validateCollections(relativePath) {
+  const data = readJson(relativePath);
+  const groups = Array.isArray(data?.collections) ? data.collections : [];
+  groups.forEach((group) => {
+    const items = Array.isArray(group?.decks) ? group.decks : [];
+    items.forEach((item) => {
+      if (item?.slides && !/^(https?:)?\/\//.test(item.slides)) {
+        validateSlidesFile(item.slides.replace(/^\/+/, ''));
       }
-    }
-
-    if (type === 'pillars') {
-      if (!Array.isArray(slide.pillars) || !slide.pillars.length) {
-        throw new Error(`${relativePath}: ${label} requires a non-empty pillars array`);
+      if (item?.theme && !/^(https?:)?\/\//.test(item.theme)) {
+        validateThemeFile(item.theme.replace(/^\/+/, ''));
       }
-    }
-
-    if (type === 'image') {
-      if (!slide.image || typeof slide.image !== 'object' || !slide.image.src) {
-        throw new Error(`${relativePath}: ${label} requires an image object with a "src"`);
-      }
-    }
+    });
   });
 }
 

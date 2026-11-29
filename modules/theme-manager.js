@@ -171,19 +171,24 @@ function getCurrentThemePath() {
 
 function setCurrentTheme(theme, options = {}) {
   const normalized = normalizeThemeTokens(theme);
+  const persist = options.persist !== false;
   currentTheme = normalized;
-  try {
-    localStorage.setItem(CURRENT_THEME_KEY, JSON.stringify(normalized));
-  } catch (error) {
-    console.warn('Failed to store current theme:', error);
+  if (persist) {
+    try {
+      localStorage.setItem(CURRENT_THEME_KEY, JSON.stringify(normalized));
+    } catch (error) {
+      console.warn('Failed to store current theme:', error);
+    }
   }
 
   const source = options.source ?? currentThemePath ?? LOCAL_THEME_SOURCE;
   currentThemePath = source;
-  try {
-    localStorage.setItem(CURRENT_THEME_PATH_KEY, source);
-  } catch (error) {
-    console.warn('Failed to store theme path:', error);
+  if (persist) {
+    try {
+      localStorage.setItem(CURRENT_THEME_PATH_KEY, source);
+    } catch (error) {
+      console.warn('Failed to store theme path:', error);
+    }
   }
 
   return normalized;

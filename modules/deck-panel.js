@@ -111,6 +111,7 @@ export function initDeckPanel(context = {}) {
     }
     if (nextIdx !== null) {
       event.preventDefault();
+      event.stopPropagation();
       const targetBtn = /** @type {HTMLElement} */ (buttons[nextIdx]);
       applyBodyWeight(Number(targetBtn.dataset.weight), { persist: true });
       targetBtn.focus({ preventScroll: true });
@@ -118,6 +119,29 @@ export function initDeckPanel(context = {}) {
       setTimeout(hideHudStatus, 1200);
     }
   });
+
+  const titleInput = /** @type {HTMLInputElement | null} */ (document.getElementById('deck-title-input'));
+  if (titleInput) {
+    let titleDebounce = null;
+    const commitTitle = () => {
+      if (titleDebounce) {
+        clearTimeout(titleDebounce);
+        titleDebounce = null;
+      }
+      context.onRenameDeck?.(titleInput.value);
+    };
+    titleInput.addEventListener('input', () => {
+      if (titleDebounce) clearTimeout(titleDebounce);
+      titleDebounce = setTimeout(commitTitle, 300);
+    });
+    titleInput.addEventListener('blur', commitTitle);
+    titleInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        titleInput.blur();
+      }
+    });
+  }
 
   document.getElementById('deck-download-btn')?.addEventListener('click', () => {
     context.downloadDeck?.();
@@ -144,6 +168,12 @@ export function initDeckPanel(context = {}) {
   });
 
   refreshAiStatus(context);
+}
+
+export function syncDeckTitleInput(name) {
+  const titleInput = /** @type {HTMLInputElement | null} */ (document.getElementById('deck-title-input'));
+  if (!titleInput || document.activeElement === titleInput) return;
+  titleInput.value = name || '';
 }
 
 export function refreshAiStatus(context = {}) {

@@ -2,7 +2,7 @@
 // with the real deploy's commit hash as Netlify's build command, so the
 // service worker's fetch handler is guaranteed to change on every deploy
 // and returning visitors' browsers actually notice new CSS/JS.
-const CACHE_VERSION = 'slideomatic-v2-20261108q';
+const CACHE_VERSION = 'slideomatic-audit-tlc-v2';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   '/index.html',
   '/deck.html',
   '/collections.html',
+  '/branding/index.html',
   '/manifest.webmanifest',
   '/css/main.css',
   '/css/variables.css',
@@ -41,6 +42,7 @@ const SHELL_ASSETS = [
   '/modules/edit-drawer-forms.js',
   '/modules/haptics.js',
   '/modules/hud.js',
+  '/modules/icons.js',
   '/modules/image-ai.js',
   '/modules/image-render.js',
   '/modules/image-search-ui.js',
@@ -58,6 +60,7 @@ const SHELL_ASSETS = [
   '/modules/share-modal.js',
   '/modules/share-password-modal.js',
   '/modules/slide-actions.js',
+  '/modules/slide-frames.js',
   '/modules/slide-image-ui.js',
   '/modules/slide-index.js',
   '/modules/slide-rendering.js',
@@ -71,9 +74,15 @@ const SHELL_ASSETS = [
   '/modules/validation.js',
   '/modules/voice-modes.js',
   '/modules/vendor/browser-image-compression.js',
+  '/modules/vendor/html2canvas.esm.js',
+  '/modules/vendor/jspdf.umd.min.js',
+  '/autolinks.json',
   '/guide.json',
   '/favicon.svg',
   '/slides.json',
+  '/demo-deck.json',
+  '/design-resources.json',
+  '/sovereign-passport.json',
   '/theme.json',
   '/themes/vaporwave.json',
   '/themes/slack.json',
@@ -86,15 +95,14 @@ const SHELL_ASSETS = [
   '/deck-collections.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-192-maskable.png',
+  '/icons/icon-512-maskable.png',
   '/icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE)
-      // addAll() rejects the whole install if ANY asset 404s — one renamed
-      // file would silently kill the service worker forever. Cache each
-      // asset independently instead.
       .then((cache) => Promise.allSettled(SHELL_ASSETS.map((asset) => cache.add(asset))))
       .then(() => self.skipWaiting())
   );
@@ -118,29 +126,32 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/.netlify/functions/')) return;
-  // The deploy stamp always goes to the network — a cached stamp reports the
-  // build this client installed, not the one the server is serving.
   if (url.pathname === '/version.json') return;
 
+  // Cache shared blob images and Netlify Image CDN thumbnails for crisp offline viewing
+  if (url.pathname === '/.netlify/functions/asset' || url.pathname === '/.netlify/images') {
+    event.respondWith(staleWhileRevalidate(request));
+    return;
+  }
+  if (url.pathname.startsWith('/.netlify/functions/')) return;
+
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request, '/index.html'));
+    const prettyFallback =
+      url.pathname === '/collections' || url.pathname === '/collections/'
+        ? '/collections.html'
+        : url.pathname === '/deck' || url.pathname.startsWith('/s/')
+          ? '/deck.html'
+          : '/index.html';
+    event.respondWith(networkFirst(request, prettyFallback));
     return;
   }
 
   if (isCodeAsset(url.pathname)) {
-    // Code and styles go to the network first. Serving this build's HTML
-    // beside last build's CSS is exactly how the edit drawer once rendered
-    // unstyled with two close buttons and a visible hidden title: every
-    // class name still matched, so nothing errored, it just looked broken.
-    // Worst case offline we fall back to the cached copy.
     event.respondWith(networkFirst(request));
     return;
   }
 
   if (isMediaAsset(url.pathname)) {
-    // Images and fonts are big and effectively versioned by filename, so
-    // stale-while-revalidate stays correct and instant.
     event.respondWith(staleWhileRevalidate(request));
   }
 });
@@ -157,15 +168,11 @@ async function networkFirst(request, fallbackUrl) {
   const cache = await caches.open(RUNTIME_CACHE);
   try {
     const response = await fetch(request);
-    // Never cache error responses — a transient 404/500 would otherwise be
-    // served forever.
     if (response.ok) {
       cache.put(request, response.clone());
     }
     return response;
   } catch {
-    // caches.match() searches shell + runtime; cache.match() ignored the
-    // precached shell entirely, breaking first-launch offline.
     return (await caches.match(request)) ||
       (request.mode === 'navigate' ? await caches.match(request, { ignoreSearch: true }) : null) ||
       (fallbackUrl ? await caches.match(fallbackUrl) : null) ||
@@ -183,5 +190,5 @@ async function staleWhileRevalidate(request) {
     return response;
   }).catch(() => null);
 
-  return cached || fresh || Response.error();
+  return cached || (await fresh) || Response.error();
 }

@@ -54,30 +54,41 @@ export async function handler(event) {
     return { statusCode: 204, headers };
   }
   if (event.httpMethod !== 'POST') {
-    return { statusCode: 405, headers, body: JSON.stringify({ error: 'Method not allowed' }) };
+    return { statusCode: 405, headers, body: JSON.stringify({ error: { message: 'Method not allowed' } }) };
   }
   if (event.body && Buffer.byteLength(event.body, 'utf8') > 2 * 1024 * 1024) {
-    return { statusCode: 413, headers, body: JSON.stringify({ error: 'Payload too large' }) };
+    return { statusCode: 413, headers, body: JSON.stringify({ error: { message: 'Payload too large' } }) };
   }
 
   let body;
   try {
     body = JSON.parse(event.body || '{}');
   } catch {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Invalid JSON' }) };
+    return { statusCode: 400, headers, body: JSON.stringify({ error: { message: 'Invalid JSON' } }) };
   }
 
   const { model, payload, userKey } = body;
   if (!model || !ALLOWED_MODELS.has(model)) {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Unsupported or missing model' }) };
+    return { statusCode: 400, headers, body: JSON.stringify({ error: { message: 'Unsupported or missing model' } }) };
   }
   if (!payload || typeof payload !== 'object') {
-    return { statusCode: 400, headers, body: JSON.stringify({ error: 'Missing payload' }) };
+    return { statusCode: 400, headers, body: JSON.stringify({ error: { message: 'Missing payload' } }) };
   }
 
   // visitor key wins; otherwise the app's server-side key
   const visitorKey = typeof userKey === 'string' && userKey.trim();
   const apiKey = visitorKey || process.env.GEMINI_API_KEY || '';
+
+  // Check API key availability BEFORE consuming a daily spend-budget slot
+  if (!apiKey) {
+    return {
+      statusCode: 503,
+      headers,
+      body: JSON.stringify({
+        error: { message: 'No API key available — add a personal Gemini key in Deck settings (S).' },
+      }),
+    };
+  }
 
   // Origin check + daily budgets, charged only when the HOUSE key is paying.
   const blocked = await guardSpend(event, headers, !visitorKey);
@@ -103,14 +114,6 @@ export async function handler(event) {
     cloned.generationConfig = gc;
     return cloned;
   })();
-
-  if (!apiKey) {
-    return {
-      statusCode: 503,
-      headers,
-      body: JSON.stringify({ error: 'No API key available — add a personal Gemini key in Deck settings.' }),
-    };
-  }
 
   try {
     const res = await withRetry(() =>

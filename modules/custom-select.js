@@ -186,6 +186,8 @@ export function setupCustomSelect(container, options = {}) {
 
       const handleEscape = (event) => {
         if (event.key === 'Escape' && isOpen) {
+          event.preventDefault();
+          event.stopPropagation();
           closeDropdown();
           trigger.focus();
         }
@@ -278,7 +280,7 @@ export function buildCustomSelectFromNative(selectElement, options = {}) {
   customSelect.innerHTML = `
     <button type="button" class="custom-select__trigger" aria-expanded="false" aria-haspopup="listbox">
       <span class="custom-select__value">${selectedLabel}</span>
-      <span class="custom-select__arrow">▼</span>
+      <span class="custom-select__arrow" aria-hidden="true"><svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
     </button>
     <div class="custom-select__dropdown" popover="auto" role="listbox" tabindex="-1">
       ${optionsHTML}
@@ -320,22 +322,37 @@ function focusSelectedOption(dropdown, direction = 'current') {
 function alignDropdownPosition(trigger, dropdown) {
   if (typeof window === 'undefined' || !trigger || !dropdown) return;
   const rect = trigger.getBoundingClientRect();
-  const scrollX = window.scrollX || 0;
-  const scrollY = window.scrollY || 0;
-  const left = rect.left + scrollX;
-  const top = rect.bottom + scrollY + 6;
-  const maxWidth = Math.min(rect.width, window.innerWidth - 24);
-  const maxHeight = Math.max(180, window.innerHeight - top - 24);
+  const margin = 12;
+  const gap = 6;
+  const width = Math.min(rect.width, window.innerWidth - margin * 2);
+  const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+
+  const spaceBelow = window.innerHeight - rect.bottom - margin - gap;
+  const spaceAbove = rect.top - margin - gap;
+  const openUpward = spaceBelow < 200 && spaceAbove > spaceBelow;
+  const availableHeight = openUpward ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(120, Math.min(340, Math.floor(availableHeight)));
 
   dropdown.style.setProperty('--custom-select-left', `${left}px`);
-  dropdown.style.setProperty('--custom-select-top', `${top}px`);
-  dropdown.style.setProperty('--custom-select-width', `${rect.width}px`);
+  dropdown.style.setProperty('--custom-select-width', `${width}px`);
   dropdown.style.setProperty('--custom-select-max-height', `${maxHeight}px`);
 
   dropdown.style.left = `${left}px`;
-  dropdown.style.top = `${top}px`;
-  dropdown.style.width = `${maxWidth}px`;
-  dropdown.style.maxHeight = `${Math.min(360, maxHeight)}px`;
-  dropdown.style.bottom = 'auto';
+  dropdown.style.width = `${width}px`;
+  dropdown.style.maxHeight = `${maxHeight}px`;
   dropdown.style.right = 'auto';
+
+  if (openUpward) {
+    const bottom = window.innerHeight - rect.top + gap;
+    dropdown.style.top = 'auto';
+    dropdown.style.bottom = `${bottom}px`;
+    dropdown.style.setProperty('--custom-select-top', 'auto');
+    dropdown.classList.add('is-flipped');
+  } else {
+    const top = rect.bottom + gap;
+    dropdown.style.top = `${top}px`;
+    dropdown.style.bottom = 'auto';
+    dropdown.style.setProperty('--custom-select-top', `${top}px`);
+    dropdown.classList.remove('is-flipped');
+  }
 }

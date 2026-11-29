@@ -1,15 +1,5 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Navigation Module
-// ═══════════════════════════════════════════════════════════════════════════
-//
-// Encapsulates slide navigation helpers:
-// - Overview mode toggles and layout updates
-// - Slide activation, counters, and HUD updates
-// - Resize and click handlers for overview mode
-//
-// Dependencies: state.js, utils.js, dom-refs.js, lazy-images.js, slide-index.js
-// Used by: main.js, keyboard-nav.js (via re-exported helpers)
-//
+// Navigation Module (2D Slide + Vertical Multi-Frame Engine)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import {
@@ -17,6 +7,9 @@ import {
   slideElements,
   currentIndex,
   setCurrentIndex,
+  currentFrameIndex,
+  setCurrentFrameIndex,
+  slideFramePositions,
   isOverview,
   setOverview,
   overviewCursor,
@@ -36,18 +29,30 @@ import { clamp } from './utils.js';
 import { slidesRoot, currentCounter, totalCounter, progressBar } from './dom-refs.js';
 import { loadLazyImage } from './lazy-images.js';
 import { closeSlideIndex, updateSlideIndexHighlight } from './slide-index.js';
+import { refreshSpeakerNotes } from './speaker-notes.js';
+import { getFrameCount, clampFrameIndex } from './slide-frames.js';
+import { vibrate } from './haptics.js';
 
 let closeThemeDrawerHook = () => {};
 let getEditDrawerContextHook = () => ({
   getSlides: () => slides,
   getCurrentIndex: () => currentIndex,
+  getCurrentFrameIndex: () => currentFrameIndex,
 });
 let renderEditFormHook = (_context) => {};
 let flushEditDrawerHook = (_context) => {};
 let toggleSpeakerNotesHook = () => {};
-let onSlideChangeHook = (_index) => {};
+let onSlideChangeHook = (_index, _frameIndex) => {};
 
 let glideAnimationFrame = null;
+let frameObserver = null;
+let frameScrollSyncLockUntil = 0;
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 function cancelGlide() {
   if (glideAnimationFrame) {
@@ -56,11 +61,14 @@ function cancelGlide() {
   }
 }
 
-// Overview is a vertically scrolling grid at every size, so glide is y-only
 function startGlide(target) {
   if (!slidesRoot) return;
   cancelGlide();
-  const duration = 550;
+  if (prefersReducedMotion()) {
+    slidesRoot.scrollTop = target;
+    return;
+  }
+  const duration = 380;
   const start = slidesRoot.scrollTop;
   const distance = target - start;
   if (Math.abs(distance) < 1) {
@@ -109,6 +117,193 @@ function bindGlideInterruptions(shouldBind) {
   });
 }
 
+function disconnectFrameObserver() {
+  if (frameObserver) {
+    frameObserver.disconnect();
+    frameObserver = null;
+  }
+}
+
+function attachFrameObserver(slideEl, slideIndex) {
+  disconnectFrameObserver();
+  if (!slideEl || !slideEl.classList.contains('slide--multiframe')) return;
+  const track = slideEl.querySelector('.slide__frame-track');
+  const frameEls = Array.from(slideEl.querySelectorAll('.slide__frame'));
+  if (!track || frameEls.length <= 1 || typeof IntersectionObserver !== 'function') return;
+
+  frameObserver = new IntersectionObserver(
+    (entries) => {
+      if (isOverview || currentIndex !== slideIndex) return;
+      if (Date.now() < frameScrollSyncLockUntil) return;
+      let best = null;
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        if (!best || entry.intersectionRatio > best.intersectionRatio) {
+          best = entry;
+        }
+      }
+      if (!best) return;
+      const idx = Number.parseInt(best.target.dataset.frameIndex || '0', 10);
+      if (Number.isNaN(idx) || idx === currentFrameIndex) return;
+      syncActiveFrameState(slideEl, slideIndex, idx, { fromScroll: true });
+    },
+    { root: track, threshold: [0.55, 0.75] }
+  );
+
+  frameEls.forEach((frameEl) => frameObserver.observe(frameEl));
+}
+
+function syncActiveFrameState(slideEl, slideIndex, frameIndex, { fromScroll = false } = {}) {
+  const slideData = slides[slideIndex];
+  const clampedFrame = clampFrameIndex(slideData, frameIndex);
+  const changed = clampedFrame !== currentFrameIndex;
+
+  if (isEditDrawerOpen && changed && fromScroll) {
+    flushEditDrawerHook(getEditDrawerContextHook());
+  }
+
+  setCurrentFrameIndex(clampedFrame);
+  slideFramePositions.set(slideIndex, clampedFrame);
+
+  if (slideEl) {
+    slideEl.dataset.activeFrame = String(clampedFrame);
+    const frameEls = slideEl.querySelectorAll('.slide__frame');
+    frameEls.forEach((el, idx) => {
+      const isCurrent = idx === clampedFrame;
+      el.classList.toggle('is-active-frame', isCurrent);
+      el.setAttribute('aria-current', isCurrent ? 'step' : 'false');
+    });
+
+    const pips = slideEl.querySelectorAll('.slide__frame-pip');
+    pips.forEach((pip, idx) => {
+      const isCurrent = idx === clampedFrame;
+      pip.classList.toggle('is-active', isCurrent);
+      pip.setAttribute('aria-current', isCurrent ? 'step' : 'false');
+    });
+
+    const cue = slideEl.querySelector('.slide__frame-cue');
+    if (cue) {
+      cue.hidden = clampedFrame >= frameEls.length - 1;
+    }
+
+    const activeFrameEl = frameEls[clampedFrame];
+    activeFrameEl?.querySelectorAll('img[data-src]').forEach(loadLazyImage);
+  }
+
+  updateHud();
+  refreshSpeakerNotes();
+  if (isEditDrawerOpen && changed) {
+    renderEditFormHook(getEditDrawerContextHook());
+  }
+  onSlideChangeHook(slideIndex, clampedFrame);
+}
+
+export function rebindActiveSlideFrames(slideEl, slideIndex, frameIndex = currentFrameIndex) {
+  if (!slideEl) return;
+  if (slideEl.classList.contains('slide--multiframe')) {
+    const clamped = clampFrameIndex(slides[slideIndex], frameIndex);
+    const track = slideEl.querySelector('.slide__frame-track');
+    const targetFrameEl = slideEl.querySelector(`.slide__frame[data-frame-index="${clamped}"]`);
+    if (track && targetFrameEl) {
+      frameScrollSyncLockUntil = Date.now() + 260;
+      track.scrollTop = targetFrameEl.offsetTop;
+    }
+    syncActiveFrameState(slideEl, slideIndex, clamped);
+    attachFrameObserver(slideEl, slideIndex);
+  } else {
+    disconnectFrameObserver();
+    setCurrentFrameIndex(0);
+    slideFramePositions.set(slideIndex, 0);
+  }
+}
+
+export function setActiveFrame(nextFrameIndex, { scroll = true } = {}) {
+  const slideEl = slideElements[currentIndex];
+  const slideData = slides[currentIndex];
+  if (!slideEl || !slideData) return false;
+
+  const frameCount = getFrameCount(slideData);
+  const clamped = clampFrameIndex(slideData, nextFrameIndex);
+
+  if (frameCount <= 1) {
+    setCurrentFrameIndex(0);
+    return false;
+  }
+
+  if (isEditDrawerOpen && clamped !== currentFrameIndex) {
+    flushEditDrawerHook(getEditDrawerContextHook());
+  }
+
+  const track = slideEl.querySelector('.slide__frame-track');
+  const targetFrameEl = slideEl.querySelector(`.slide__frame[data-frame-index="${clamped}"]`);
+
+  if (scroll && track && targetFrameEl) {
+    frameScrollSyncLockUntil = Date.now() + 420;
+    track.scrollTo({
+      top: targetFrameEl.offsetTop,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }
+
+  syncActiveFrameState(slideEl, currentIndex, clamped);
+  vibrate('light');
+  return true;
+}
+
+/**
+ * Move vertically between frames within a multi-frame slide.
+ * Respects internal overflow of the active frame before crossing a frame edge.
+ * Returns `true` if a frame switch occurred.
+ */
+export function stepVertical(delta) {
+  const slideData = slides[currentIndex];
+  const slideEl = slideElements[currentIndex];
+  if (!slideData || !slideEl) return false;
+
+  const frameCount = getFrameCount(slideData);
+  if (frameCount <= 1) return false;
+
+  const activeFrameEl = slideEl.querySelector(`.slide__frame[data-frame-index="${currentFrameIndex}"]`);
+  if (activeFrameEl && activeFrameEl.scrollHeight - activeFrameEl.clientHeight > 24) {
+    const atTop = activeFrameEl.scrollTop <= 4;
+    const atBottom = activeFrameEl.scrollTop + activeFrameEl.clientHeight >= activeFrameEl.scrollHeight - 8;
+    if (delta > 0 && !atBottom) return false;
+    if (delta < 0 && !atTop) return false;
+  }
+
+  const targetFrame = currentFrameIndex + delta;
+  if (targetFrame < 0 || targetFrame >= frameCount) {
+    return false;
+  }
+  return setActiveFrame(targetFrame, { scroll: true });
+}
+
+/**
+ * Smart linear presenter advance: walks every frame of the active slide before
+ * advancing to the next slide.
+ */
+export function stepNext() {
+  const frameCount = getFrameCount(slides[currentIndex]);
+  if (frameCount > 1 && currentFrameIndex < frameCount - 1) {
+    setActiveFrame(currentFrameIndex + 1, { scroll: true });
+    return;
+  }
+  if (currentIndex < slideElements.length - 1) {
+    setActiveSlide(currentIndex + 1, 0);
+  }
+}
+
+export function stepPrev() {
+  const frameCount = getFrameCount(slides[currentIndex]);
+  if (frameCount > 1 && currentFrameIndex > 0) {
+    setActiveFrame(currentFrameIndex - 1, { scroll: true });
+    return;
+  }
+  if (currentIndex > 0) {
+    setActiveSlide(currentIndex - 1, 'last');
+  }
+}
+
 export function registerNavigationHooks(hooks = {}) {
   if (typeof hooks.closeThemeDrawer === 'function') {
     closeThemeDrawerHook = hooks.closeThemeDrawer;
@@ -141,6 +336,7 @@ export function toggleOverview() {
 export function enterOverview() {
   closeSlideIndex();
   closeThemeDrawerHook();
+  disconnectFrameObserver();
   document.body.dataset.mode = 'overview';
   updateOverviewLayout();
   slideElements.forEach((slide) => {
@@ -153,11 +349,7 @@ export function enterOverview() {
   hydrateOverviewSlides();
   setOverview(true);
   setOverviewCursor(clamp(currentIndex, 0, slideElements.length - 1));
-  highlightOverviewSlide(overviewCursor);
-  const focusedSlide = slideElements[overviewCursor];
-  if (focusedSlide) {
-    requestAnimationFrame(() => focusedSlide.focus({ preventScroll: true }));
-  }
+  highlightOverviewSlide(overviewCursor, { scroll: true, focus: true });
   bindGlideInterruptions(true);
   updateOverviewButton();
 }
@@ -175,7 +367,7 @@ export function exitOverview(targetIndex = currentIndex) {
     slide.classList.remove('is-active');
     slide.tabIndex = -1;
   });
-  setActiveSlide(targetIndex);
+  setActiveSlide(targetIndex, 0);
   setOverviewCursor(currentIndex);
   setLastOverviewHighlight(overviewCursor);
   updateOverviewButton();
@@ -184,24 +376,20 @@ export function exitOverview(targetIndex = currentIndex) {
 export function updateOverviewButton() {
   const overviewBtn = document.getElementById('overview-btn');
   if (!overviewBtn) return;
-  // Only touch the label span — replacing textContent wipes the icon/label
-  // structure the mobile icon-only layout depends on.
   const label = overviewBtn.querySelector('.hud__action-label');
   overviewBtn.classList.toggle('is-active', isOverview);
   overviewBtn.setAttribute('aria-pressed', isOverview ? 'true' : 'false');
   if (isOverview) {
     if (label) label.textContent = 'Slides';
-    overviewBtn.setAttribute('aria-label', 'Exit overview');
-    overviewBtn.title = 'Return to active slide';
+    overviewBtn.setAttribute('aria-label', 'Exit overview (O)');
+    overviewBtn.title = 'Return to active slide (O)';
   } else {
     if (label) label.textContent = 'Overview';
-    overviewBtn.setAttribute('aria-label', 'View all slides');
-    overviewBtn.title = 'View all slides';
+    overviewBtn.setAttribute('aria-label', 'View all slides (O)');
+    overviewBtn.title = 'View all slides (O)';
   }
 }
 
-// Slide content renders at a fixed 1920×1080 and is scaled down per card, so
-// card width and scale must always be derived together.
 const OVERVIEW_NATIVE_WIDTH = 1920;
 const OVERVIEW_MIN_CARD = 150;
 const OVERVIEW_MAX_CARD = 520;
@@ -243,14 +431,14 @@ export function updateOverviewLayout() {
 
   setOverviewCursor(clamp(overviewCursor, 0, totalSlides - 1));
   if (isOverview) {
-    highlightOverviewSlide(overviewCursor, { scroll: false });
+    highlightOverviewSlide(overviewCursor, { scroll: false, focus: false });
   } else {
     setOverviewCursor(clamp(currentIndex, 0, totalSlides - 1));
     setLastOverviewHighlight(overviewCursor);
   }
 }
 
-export function highlightOverviewSlide(index, { scroll = true } = {}) {
+export function highlightOverviewSlide(index, { scroll = true, focus = false } = {}) {
   const totalSlides = slideElements.length;
   if (!totalSlides) return;
   const clamped = clamp(index, 0, totalSlides - 1);
@@ -265,6 +453,9 @@ export function highlightOverviewSlide(index, { scroll = true } = {}) {
   if (current) {
     current.classList.add('is-active');
     current.tabIndex = 0;
+    if (focus) {
+      requestAnimationFrame(() => current.focus({ preventScroll: true }));
+    }
     if (scroll) {
       glideToSlide(current);
     }
@@ -275,12 +466,11 @@ export function highlightOverviewSlide(index, { scroll = true } = {}) {
 export function moveOverviewCursorBy(deltaColumn, deltaRow) {
   const totalSlides = slideElements.length;
   if (!totalSlides) return;
-  // Up/down hops a full grid row; left/right steps one slide
   const delta = deltaColumn + deltaRow * Math.max(1, overviewColumnCount);
   if (!delta) return;
   const nextIndex = clamp(overviewCursor + delta, 0, totalSlides - 1);
   if (nextIndex === overviewCursor) return;
-  highlightOverviewSlide(nextIndex);
+  highlightOverviewSlide(nextIndex, { scroll: true, focus: true });
 }
 
 let resizeTimeout = null;
@@ -291,28 +481,35 @@ export const handleResize = () => {
   resizeTimeout = setTimeout(() => {
     updateOverviewLayout();
     if (isOverview) {
-      highlightOverviewSlide(overviewCursor, { scroll: false });
+      highlightOverviewSlide(overviewCursor, { scroll: false, focus: false });
+    } else {
+      updateScrollAffordance(currentIndex);
     }
   }, 150);
 };
 
-export function setActiveSlide(nextIndex) {
-  // Empty deck is a real state (delete the last slide -> renderEmptyState), and
-  // keyboard nav is never torn down. Without this, an arrow key here clamps to
-  // -1 and the `.classList` read below throws, leaving the deck dead until a
-  // refresh. Same guard handleResize already uses.
+export function setActiveSlide(nextIndex, nextFrame = 0) {
   if (!slideElements.length) return;
 
   const clamped = clamp(nextIndex, 0, slideElements.length - 1);
-  // Navigating while the overview grid is up (HUD arrows, slider, Home/End)
-  // must go through the overview teardown — activating a slide mid-grid
-  // left the deck as a dead thumbnail layout with pointer-events off.
   if (isOverview) {
     exitOverview(clamped);
     return;
   }
-  if (!isOverview && clamped === currentIndex && slideElements[currentIndex].classList.contains('is-active')) {
-    updateHud();
+
+  const targetSlideData = slides[clamped];
+  const resolvedFrame = clampFrameIndex(targetSlideData, nextFrame);
+
+  if (
+    !isOverview &&
+    clamped === currentIndex &&
+    slideElements[currentIndex].classList.contains('is-active')
+  ) {
+    if (resolvedFrame !== currentFrameIndex) {
+      setActiveFrame(resolvedFrame, { scroll: true });
+    } else {
+      updateHud();
+    }
     return;
   }
 
@@ -320,9 +517,11 @@ export function setActiveSlide(nextIndex) {
     flushEditDrawerHook(getEditDrawerContextHook());
   }
 
+  const direction = clamped >= currentIndex ? 'next' : 'prev';
   const oldSlide = slideElements[currentIndex];
-  if (oldSlide) {
+  if (oldSlide && oldSlide !== slideElements[clamped]) {
     slideScrollPositions.set(currentIndex, oldSlide.scrollTop);
+    oldSlide.dataset.dir = direction;
     oldSlide.classList.remove('is-active');
     oldSlide.classList.add('is-leaving');
     oldSlide.style.pointerEvents = 'none';
@@ -330,24 +529,42 @@ export function setActiveSlide(nextIndex) {
     oldSlide.removeAttribute('aria-current');
     setTimeout(() => {
       oldSlide.classList.remove('is-leaving');
+      delete oldSlide.dataset.dir;
       if (!oldSlide.classList.contains('is-active') && !isOverview) {
         oldSlide.style.visibility = 'hidden';
       }
-    }, 400);
+    }, 320);
   }
 
   setCurrentIndex(clamped);
+  setCurrentFrameIndex(resolvedFrame);
+  slideFramePositions.set(clamped, resolvedFrame);
 
   const newSlide = slideElements[currentIndex];
+  newSlide.dataset.dir = direction;
   newSlide.style.visibility = 'visible';
   newSlide.style.pointerEvents = isOverview ? 'none' : 'auto';
   newSlide.setAttribute('aria-hidden', 'false');
   newSlide.setAttribute('aria-current', 'step');
-  const previousScroll = slideScrollPositions.get(currentIndex) || 0;
-  newSlide.scrollTop = previousScroll;
+
+  if (newSlide.classList.contains('slide--multiframe')) {
+    const track = newSlide.querySelector('.slide__frame-track');
+    const targetFrameEl = newSlide.querySelector(`.slide__frame[data-frame-index="${resolvedFrame}"]`);
+    if (track) {
+      frameScrollSyncLockUntil = Date.now() + 300;
+      track.scrollTop = targetFrameEl ? targetFrameEl.offsetTop : 0;
+    }
+    syncActiveFrameState(newSlide, currentIndex, resolvedFrame);
+    attachFrameObserver(newSlide, currentIndex);
+  } else {
+    disconnectFrameObserver();
+    const previousScroll = slideScrollPositions.get(currentIndex) || 0;
+    newSlide.scrollTop = previousScroll;
+  }
+
   newSlide.querySelectorAll('img[data-src]').forEach(loadLazyImage);
-  slideElements[currentIndex].classList.add('is-active');
-  slideElements[currentIndex].scrollIntoView({ block: 'center' });
+  newSlide.classList.add('is-active');
+
   updateScrollAffordance(currentIndex);
   setOverviewCursor(currentIndex);
   setLastOverviewHighlight(currentIndex);
@@ -355,13 +572,14 @@ export function setActiveSlide(nextIndex) {
 
   updateHud();
   updateSlideIndexHighlight(currentIndex);
+  refreshSpeakerNotes();
   if (isEditDrawerOpen) {
     renderEditFormHook(getEditDrawerContextHook());
   }
   preloadSlideImages(currentIndex);
   preloadSlideImages(currentIndex + 1);
   preloadSlideImages(currentIndex + 2);
-  onSlideChangeHook(currentIndex);
+  onSlideChangeHook(currentIndex, resolvedFrame);
 }
 
 export function updateTotalCounter(total) {
@@ -379,18 +597,45 @@ export function updateTotalCounter(total) {
 
 export function updateHud() {
   const totalSlides = Math.max(1, slideElements.length);
+  const currentSlide = slides[currentIndex];
+  const frameCount = getFrameCount(currentSlide);
+  const activeFrame = clampFrameIndex(currentSlide, currentFrameIndex);
 
   if (currentCounter) {
     const counterEl = currentCounter.parentElement;
     if (counterEl) {
       counterEl.classList.add('updating');
-      setTimeout(() => counterEl.classList.remove('updating'), 300);
+      setTimeout(() => counterEl.classList.remove('updating'), 220);
     }
     currentCounter.textContent = currentIndex + 1;
   }
 
+  const frameBadge = document.querySelector('[data-counter-frame]');
+  if (frameBadge) {
+    if (frameCount > 1) {
+      frameBadge.textContent = `${activeFrame + 1}/${frameCount}`;
+      frameBadge.hidden = false;
+    } else {
+      frameBadge.textContent = '';
+      frameBadge.hidden = true;
+    }
+  }
+
+  const drawerCounter = document.getElementById('edit-drawer-counter');
+  if (drawerCounter) {
+    drawerCounter.textContent = frameCount > 1
+      ? `${currentIndex + 1}/${totalSlides} · f${activeFrame + 1}`
+      : `${currentIndex + 1} / ${totalSlides}`;
+  }
+
+  const prevDrawerBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('edit-nav-prev'));
+  const nextDrawerBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('edit-nav-next'));
+  if (prevDrawerBtn) prevDrawerBtn.disabled = currentIndex <= 0;
+  if (nextDrawerBtn) nextDrawerBtn.disabled = currentIndex >= totalSlides - 1;
+
   if (progressBar) {
-    const progress = ((currentIndex + 1) / totalSlides) * 100;
+    const fraction = frameCount > 1 ? (activeFrame + 1) / frameCount : 1;
+    const progress = ((currentIndex + fraction) / totalSlides) * 100;
     progressBar.style.width = `${progress}%`;
   }
 
@@ -399,13 +644,21 @@ export function updateHud() {
     const currentSlideNumber = Math.min(currentIndex + 1, totalSlides);
     progressEl.setAttribute('aria-valuemax', String(totalSlides));
     progressEl.setAttribute('aria-valuenow', String(currentSlideNumber));
-    progressEl.setAttribute('aria-valuetext', `Slide ${currentSlideNumber} of ${totalSlides}`);
+    const valueText = frameCount > 1
+      ? `Slide ${currentSlideNumber} of ${totalSlides}, frame ${activeFrame + 1} of ${frameCount}`
+      : `Slide ${currentSlideNumber} of ${totalSlides}`;
+    progressEl.setAttribute('aria-valuetext', valueText);
   }
 
   const notesIndicator = document.getElementById('notes-indicator');
   if (notesIndicator) {
-    const currentSlide = slides[currentIndex];
-    const hasNotes = currentSlide?.notes || currentSlide?.speaker_notes;
+    const activeFrameObj = frameCount > 1 ? currentSlide?.frames?.[activeFrame] : null;
+    const hasNotes = Boolean(
+      activeFrameObj?.notes ||
+      activeFrameObj?.speaker_notes ||
+      currentSlide?.notes ||
+      currentSlide?.speaker_notes
+    );
     if (hasNotes) {
       notesIndicator.removeAttribute('hidden');
       notesIndicator.setAttribute('aria-label', `Open speaker notes for slide ${currentIndex + 1}`);
@@ -487,19 +740,15 @@ function hydrateOverviewSlides() {
 }
 
 export function navigateToDeckHome() {
-  // Absolute path: on a shared /s/<slug> URL a relative 'index.html' would
-  // resolve to /s/index.html and dead-end in the share loader.
   window.location.href = '/index.html';
 }
 
-/**
- * Toggle the bottom fade on the active slide so long copy reads as
- * "there is more below" instead of "the text is cut off". Re-checked on
- * scroll so the fade disappears once the reader reaches the end.
- */
 export function updateScrollAffordance(index) {
   const slide = slideElements[index];
-  if (!slide) return;
+  if (!slide || slide.classList.contains('slide--multiframe')) {
+    slide?.classList.remove('is-scrollable');
+    return;
+  }
 
   const apply = () => {
     const overflowing = slide.scrollHeight - slide.clientHeight > 24;

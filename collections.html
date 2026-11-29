@@ -120,22 +120,24 @@
       }
     </script>
 
+    <link rel="stylesheet" href="css/variables.css">
     <link rel="stylesheet" href="css/landing.css">
     <link rel="stylesheet" href="css/collections.css">
     <script defer src="https://fleetcount.pibulus.deno.net/beacon.js" data-site="slideomatic.app"></script>
   </head>
   <body>
+    <a class="skip-link" href="#collection">Skip to decks</a>
     <main class="collections">
       <header class="collections__hero">
         <div class="collections__hero-content">
-          <a class="link-button" href="/">← Back to Slide-o-Matic</a>
-          <p class="collections__eyebrow" data-collection-eyebrow>Shared pack</p>
+          <a class="link-button collections__back" href="/">← Back to Slide-o-Matic</a>
+          <p class="collections__eyebrow" data-collection-eyebrow>Grab-and-go set</p>
           <h1 class="collections__title" data-collection-title>Design Starter Pack</h1>
-          <p class="collections__tagline" data-collection-tagline>Ready-to-remix decks on branding, visuals, and getting the work out there.</p>
-          <p class="collections__description" data-collection-description>Three decks from a design series I've been putting together. Take what's useful, ignore the rest, or remix the whole thing in Slide-o-Matic.</p>
-          <div class="collections__actions" style="display: flex; gap: 10px; flex-wrap: wrap;">
-            <button class="button button--primary" type="button" data-copy-link style="flex: 1;">Copy share link</button>
-            <span class="collections__copy-status" data-copy-status role="status" aria-live="polite">Link copied</span>
+          <p class="collections__tagline" data-collection-tagline>Three ready-to-remix decks to get started with.</p>
+          <p class="collections__description" data-collection-description>Resources and hot tips, cheat codes and useful links, all the fun stuff. These slides get updated as I find more cool stuff.</p>
+          <div class="collections__actions">
+            <button class="button button--primary" type="button" data-copy-link>Share the vibes</button>
+            <span class="collections__copy-status" data-copy-status role="status" aria-live="polite"></span>
           </div>
         </div>
       </header>
@@ -145,34 +147,34 @@
       <section class="collections__group" id="collection">
         <header class="collections__group-header">
           <h2 data-group-title>3 decks in this pack</h2>
-          <p data-group-description>Ready-to-share decks from Slide-o-Matic.</p>
+          <p data-group-description></p>
         </header>
         <ul class="collections__deck-list" data-deck-list>
           <li class="collection-card">
             <div class="collection-card__body">
               <h3 class="collection-card__title">The Sovereign Passport Architecture</h3>
-              <p class="collection-card__summary">Why one key should unlock the whole neighborhood.</p>
+              <p class="collection-card__summary">Zero accounts, zero passwords, zero server surveillance: how TalkType's holofoil Passport Cartridge, PBKDF2/HKDF sync, 4-word keys, and self-email recovery work.</p>
             </div>
             <div class="collection-card__actions">
-              <a class="button button--secondary" href="deck.html?slides=sovereign-passport" target="_blank" rel="noopener">View Manifesto</a>
+              <a class="button button--secondary" href="deck.html#slides=sovereign-passport">Open deck</a>
             </div>
           </li>
           <li class="collection-card">
             <div class="collection-card__body">
-              <h3 class="collection-card__title">Creative Direction Starter</h3>
-              <p class="collection-card__summary">Sample deck showing the kinds of slides, rhythms, and notes that come together in a couple of minutes.</p>
+              <h3 class="collection-card__title">Brand and Visual Presentation</h3>
+              <p class="collection-card__summary">How to get got. Compressing meaning into symbols. A practical toolkit of mental models to brand and build.</p>
             </div>
             <div class="collection-card__actions">
-              <a class="button button--secondary" href="deck.html?slides=demo-deck" target="_blank" rel="noopener">Open deck</a>
+              <a class="button button--secondary" href="deck.html#slides=demo-deck">Open deck</a>
             </div>
           </li>
           <li class="collection-card">
             <div class="collection-card__body">
               <h3 class="collection-card__title">Free Design Resources</h3>
-              <p class="collection-card__summary">Hand-picked links for colors, fonts, icons, and inspiration.</p>
+              <p class="collection-card__summary">Curated toolbox full of free resources, cool tools, cheat codes, color pickers, font libraries, and inspiration boards.</p>
             </div>
             <div class="collection-card__actions">
-              <a class="button button--secondary" href="deck.html?slides=design-resources" target="_blank" rel="noopener">Open deck</a>
+              <a class="button button--secondary" href="deck.html#slides=design-resources">Open deck</a>
             </div>
           </li>
         </ul>
@@ -307,6 +309,7 @@
         if (heroTitle) heroTitle.textContent = group.title || 'Deck collection';
         if (heroTagline) heroTagline.textContent = group.tagline || '';
         if (heroDescription) heroDescription.textContent = group.description || '';
+        if (copyButton) copyButton.textContent = group.shareLabel || 'Copy share link';
         const deckCount = Array.isArray(group.decks) ? group.decks.length : 0;
         if (groupTitle) groupTitle.textContent = `${deckCount} ${deckCount === 1 ? 'deck' : 'decks'} in this pack`;
         if (groupDescription) groupDescription.textContent = '';
@@ -365,8 +368,6 @@
         link.className = 'button button--secondary';
         link.textContent = deck.ctaLabel || 'Open deck';
         link.href = buildDeckUrl(deck);
-        link.target = '_blank';
-        link.rel = 'noopener';
         actions.appendChild(link);
 
         if (deck.note) {

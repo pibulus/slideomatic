@@ -122,6 +122,37 @@
   gap: 14px;
 }
 
+.deck-panel__group--quiet {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+  padding: 12px;
+}
+
+.deck-panel__input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  border-radius: 10px;
+  background: var(--ui-surface, #fffef7);
+  color: var(--ui-ink, #1e1714);
+  font-family: var(--ui-font-sans);
+  font-size: 0.98rem;
+  font-weight: 700;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.deck-panel__input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(var(--warm-black-rgb), 0.14);
+}
+
+.deck-panel__theme-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .deck-panel__btn {
   appearance: none;
   border: 2px solid var(--ui-ink, #1e1714);
@@ -129,19 +160,20 @@
   background: var(--ui-control-bg, #f1e6d6);
   color: var(--ui-ink, #1e1714);
   font-family: var(--ui-font-mono);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  text-decoration: none;
   min-height: 44px;
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   text-align: center;
   cursor: pointer;
   box-shadow: 2px 2px 0 rgba(var(--warm-black-rgb), 0.16);
-  transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+  transition: transform 110ms ease, box-shadow 110ms ease, background 120ms ease;
 }
 
 .deck-panel__btn:only-child {

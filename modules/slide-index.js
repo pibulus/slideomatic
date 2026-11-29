@@ -1,12 +1,5 @@
-const FOCUSABLE_SELECTORS = [
-  'a[href]',
-  'area[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])'
-].join(',');
+import { trapFocus } from './utils.js';
+import { iconSvg } from './icons.js';
 
 let getSlides = () => [];
 let getCurrentIndex = () => 0;
@@ -61,6 +54,15 @@ export function refreshSlideIndex() {
     label.textContent = deriveSlideLabel(slide, index);
 
     button.append(number, label);
+
+    if (Array.isArray(slide?.frames) && slide.frames.length > 1) {
+      const framesPill = document.createElement('span');
+      framesPill.className = 'slide-index__frames';
+      framesPill.textContent = `${slide.frames.length}f`;
+      framesPill.title = `${slide.frames.length} vertical frames`;
+      button.appendChild(framesPill);
+    }
+
     button.addEventListener('click', () => {
       closeSlideIndex();
       setActiveSlide(index);
@@ -89,6 +91,7 @@ export function openSlideIndex() {
 
   isOpen = true;
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  panel.removeAttribute('inert');
   panel.classList.remove('is-closing');
   panel.classList.add('is-open');
   panel.setAttribute('aria-hidden', 'false');
@@ -107,27 +110,28 @@ export function closeSlideIndex() {
   isOpen = false;
   document.removeEventListener('keydown', handleKeydown, true);
 
-  // Play the close animation, then remove classes
-  panel.classList.add('is-closing');
-  const onAnimEnd = () => {
-    panel.removeEventListener('animationend', onAnimEnd);
-    panel.classList.remove('is-open', 'is-closing');
-    panel.setAttribute('aria-hidden', 'true');
-  };
-  panel.addEventListener('animationend', onAnimEnd);
-
-  // Fallback: if animation doesn't fire (e.g. reduced motion), clean up after timeout
-  setTimeout(() => {
-    if (panel.classList.contains('is-closing')) {
-      onAnimEnd();
-    }
-  }, 420);
-
   const target = previousFocus && typeof previousFocus.focus === 'function'
     ? previousFocus
-    : document.getElementById('index-btn');
-  requestAnimationFrame(() => target?.focus());
+    : document.getElementById('hud-counter');
   previousFocus = null;
+  target?.focus({ preventScroll: true });
+
+  panel.classList.add('is-closing');
+  let finished = false;
+  const finishClose = () => {
+    if (finished || !panel) return;
+    finished = true;
+    panelContent?.removeEventListener('transitionend', onEnd);
+    panel.classList.remove('is-open', 'is-closing');
+    panel.setAttribute('aria-hidden', 'true');
+    panel.setAttribute('inert', '');
+  };
+  const onEnd = (event) => {
+    if (event.target !== panelContent) return;
+    finishClose();
+  };
+  panelContent?.addEventListener('transitionend', onEnd);
+  setTimeout(finishClose, 280);
 }
 
 export function updateSlideIndexHighlight(activeIndex) {
@@ -148,6 +152,7 @@ function handleKeydown(event) {
   if (!isOpen || !panelContent) return;
   if (event.key === 'Escape') {
     event.preventDefault();
+    event.stopPropagation();
     closeSlideIndex();
     return;
   }
@@ -163,6 +168,7 @@ function ensurePanel() {
   panel.id = 'slide-index';
   panel.className = 'slide-index';
   panel.setAttribute('aria-hidden', 'true');
+  panel.setAttribute('inert', '');
 
   const backdrop = document.createElement('div');
   backdrop.className = 'slide-index__backdrop';
@@ -172,25 +178,24 @@ function ensurePanel() {
   panelContent.className = 'slide-index__panel';
   panelContent.setAttribute('role', 'dialog');
   panelContent.setAttribute('aria-modal', 'true');
-  panelContent.setAttribute('aria-label', 'Slide index');
+  panelContent.setAttribute('aria-label', 'Jump to slide');
 
   const header = document.createElement('header');
   header.className = 'slide-index__header';
 
   const title = document.createElement('h2');
   title.className = 'slide-index__title';
-  title.textContent = 'Slide Index';
+  title.textContent = 'Jump List';
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'slide-index__close';
+  closeBtn.className = 'slide-index__close chrome-close';
   closeBtn.setAttribute('aria-label', 'Close slide index');
   closeBtn.dataset.indexClose = 'true';
-  closeBtn.textContent = '\u00d7';
+  closeBtn.innerHTML = iconSvg('close', { size: 16, strokeWidth: 2.3 });
 
   header.append(title, closeBtn);
 
-  // Scrollable body — matches edit drawer structure
   const body = document.createElement('div');
   body.className = 'slide-index__body';
 
@@ -201,60 +206,35 @@ function ensurePanel() {
 
   const footer = document.createElement('div');
   footer.className = 'slide-index__footer';
-  footer.textContent = 'Jump anywhere without leaving flow.';
+  footer.textContent = 'Press I anytime to jump between slides.';
 
   panelContent.append(header, body, footer);
   panel.append(backdrop, panelContent);
   document.body.appendChild(panel);
 
   panel.addEventListener('click', (event) => {
-    const target = event.target;
-    if (target instanceof HTMLElement && target.dataset.indexClose === 'true') {
+    const target = event.target instanceof Element ? event.target.closest('[data-index-close]') : null;
+    if (target) {
       closeSlideIndex();
     }
   });
 }
 
 function deriveSlideLabel(slide, index) {
-  const primary = slide?.title || slide?.headline || slide?.quote || slide?.description;
-  const secondary = slide?.badge;
+  const firstFrame = Array.isArray(slide?.frames) && slide.frames.length > 0 ? slide.frames[0] : slide;
+  const primary =
+    slide?.title ||
+    slide?.headline ||
+    slide?.quote ||
+    slide?.description ||
+    firstFrame?.title ||
+    firstFrame?.headline ||
+    firstFrame?.quote ||
+    firstFrame?.description;
+  const secondary = slide?.badge || firstFrame?.badge;
   let text = primary || secondary || `Slide ${index + 1}`;
-  if (secondary && primary) {
+  if (secondary && primary && secondary !== primary) {
     text = `${secondary} — ${primary}`;
   }
   return text.length > 80 ? `${text.slice(0, 77)}…` : text;
-}
-
-function trapFocus(event, container) {
-  if (event.key !== 'Tab') return;
-  const focusable = getFocusableElements(container);
-  if (focusable.length === 0) {
-    event.preventDefault();
-    container.setAttribute('tabindex', '-1');
-    container.focus({ preventScroll: true });
-    return;
-  }
-
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  const isShift = event.shiftKey;
-  const active = document.activeElement;
-
-  if (!isShift && active === last) {
-    event.preventDefault();
-    first.focus();
-  } else if (isShift && active === first) {
-    event.preventDefault();
-    last.focus();
-  }
-}
-
-function getFocusableElements(container) {
-  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTORS)).filter(
-    (el) =>
-      !el.hasAttribute('disabled') &&
-      el.getAttribute('tabindex') !== '-1' &&
-      typeof el.focus === 'function' &&
-      (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0)
-  );
 }

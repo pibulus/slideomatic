@@ -1,14 +1,14 @@
 /**
  * Haptics Module
- * Centralizes vibration patterns for consistent tactile feedback.
+ * Centralizes crisp tactile vibration patterns.
  */
 
 const PATTERNS = {
-  light: [10], // Subtle tick for UI interactions
-  medium: [40], // Distinct bump for slide changes
-  heavy: [70], // Stronger vibration for errors or major actions
-  success: [50, 50, 50], // Double tick
-  warning: [50, 100, 50], // Triple tick
+  light: [8],
+  medium: [15],
+  heavy: [25],
+  success: [10, 40, 14],
+  warning: [15, 45, 15, 45, 15],
 };
 
 let isHapticsEnabled = true;
@@ -24,14 +24,10 @@ export function vibrate(type = 'light') {
   try {
     navigator.vibrate(pattern);
   } catch (_error) {
-    // Ignore errors (e.g. if user hasn't interacted with document yet)
+    // Ignore when user hasn't interacted yet
   }
 }
 
-/**
- * Toggle haptics on/off.
- * @param {boolean} enabled
- */
 export function setHapticsEnabled(enabled) {
-  isHapticsEnabled = enabled;
+  isHapticsEnabled = Boolean(enabled);
 }

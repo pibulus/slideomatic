@@ -3,42 +3,31 @@ import { autoLinkConfigs } from './state.js';
 import { slidesRoot } from './dom-refs.js';
 import { createImage, createImagePlaceholder, normalizeOrientation, generateGraphImage } from './image-render.js';
 import { escapeHtml } from './utils.js';
-import { navigateToDeckHome } from './navigation.js';
+import { setActiveFrame } from './navigation.js';
+import { isMultiFrame, getFrameAt } from './slide-frames.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Slide Rendering Module
 // ═══════════════════════════════════════════════════════════════════════════
 
-function handleHomeBadgeClick(event) {
-    if (event.defaultPrevented) return;
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigateToDeckHome();
-}
-
-function handleHomeBadgeKeydown(event) {
-    if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        navigateToDeckHome();
-    }
-}
-
-export function attachSlideHomeBadge(badge) {
-    if (badge.dataset.navHomeBound === 'true') return;
-    badge.dataset.navHomeBound = 'true';
-    badge.setAttribute('role', 'link');
-    badge.tabIndex = 0;
-    badge.addEventListener('click', handleHomeBadgeClick);
-    badge.addEventListener('keydown', handleHomeBadgeKeydown);
-}
+// Kept as a no-op export for backwards compatibility — explicit Home controls
+// now live in the HUD and Deck panel instead of turning slide badges into
+// accidental exit traps during presentations.
+export function attachSlideHomeBadge() {}
 
 export function renderLoadError(error) {
     const message = document.createElement('section');
     message.className = 'slide slide--error is-active';
+    message.style.visibility = 'visible';
+    message.style.pointerEvents = 'auto';
+    message.setAttribute('aria-hidden', 'false');
     message.innerHTML = `
-    <h2>Unable to load slides</h2>
-    <p>Refresh the page or check the deck file.</p>
-    ${error ? `<pre>${escapeHtml(error.message)}</pre>` : ''}
+    <h2>Unable to load this deck</h2>
+    <p>${escapeHtml(error?.message || 'Refresh the page or return to the launcher.')}</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:20px;">
+      <a href="/index.html" style="display:inline-flex;align-items:center;padding:12px 20px;border:2px solid currentColor;border-radius:10px;font-weight:700;text-decoration:none;color:inherit;">← All Decks</a>
+      <a href="/deck.html" style="display:inline-flex;align-items:center;padding:12px 20px;border:2px solid currentColor;border-radius:10px;font-weight:700;text-decoration:none;color:inherit;">Open welcome deck</a>
+    </div>
   `;
     slidesRoot.appendChild(message);
 }
@@ -102,6 +91,10 @@ function createBrokenSlide(index, error) {
 }
 
 function buildSlide(slide, index, rendererMap = renderers) {
+    if (isMultiFrame(slide)) {
+        return buildMultiFrameSlide(slide, index, rendererMap);
+    }
+
     const type = slide.type ?? 'standard';
     const section = document.createElement('section');
     section.className = `slide slide--${type}`;
@@ -174,15 +167,6 @@ function buildSlide(slide, index, rendererMap = renderers) {
 
     section.appendChild(content);
 
-    const rootBadge = section.querySelector(':scope > .badge');
-    if (rootBadge) {
-        attachSlideHomeBadge(rootBadge);
-    }
-
-    // The overview shows each card as a contact sheet: number plus the
-    // section badge (or short title/type fallback) it belongs to. Stamped here
-    // because the plaque is drawn with a pseudo-element, and pseudo-elements
-    // can only read attributes.
     const overviewLabel =
         manualBadgeValue ||
         getPlainSlideText(slide.eyebrow ?? slide.title ?? slide.headline ?? slide.type ?? '');
@@ -195,12 +179,134 @@ function buildSlide(slide, index, rendererMap = renderers) {
     return section;
 }
 
+function buildMultiFrameSlide(slide, index, rendererMap = renderers) {
+    const frames = slide.frames;
+    const section = document.createElement('section');
+    section.className = 'slide slide--multiframe';
+    section.dataset.index = index;
+    section.dataset.frameCount = String(frames.length);
+    section.dataset.activeFrame = '0';
+    section.setAttribute('aria-hidden', 'true');
+    section.setAttribute('role', 'group');
+    section.setAttribute('aria-roledescription', 'slide');
+    section.setAttribute('aria-label', getSlideAriaLabel(slide, index));
+
+    if (slide.font) {
+        const fontFamily = resolveFontFamily(slide.font);
+        if (fontFamily) {
+            section.style.fontFamily = fontFamily;
+        }
+    }
+
+    const badgeDisabled = slide.badge === false || slide.autoBadge === false;
+    const manualBadgeValue =
+        typeof slide.badge === 'string'
+            ? slide.badge.trim()
+            : typeof slide.badge === 'number'
+                ? String(slide.badge)
+                : '';
+
+    if (!badgeDisabled) {
+        const badgeEl = manualBadgeValue
+            ? createBadge(manualBadgeValue)
+            : createBadge(`Slide ${index + 1}`);
+        if (!manualBadgeValue) badgeEl.dataset.badgeAuto = 'true';
+        badgeEl.classList.add('badge--pinned');
+        section.appendChild(badgeEl);
+    }
+
+    const track = document.createElement('div');
+    track.className = 'slide__frame-track';
+    track.setAttribute('role', 'region');
+    track.setAttribute('aria-label', `Slide ${index + 1} frames`);
+
+    frames.forEach((frame, fIdx) => {
+        const frameType = frame?.type ?? 'standard';
+        const frameEl = document.createElement('div');
+        frameEl.className = `slide__frame slide--${frameType}`;
+        if (fIdx === 0) frameEl.classList.add('is-active-frame');
+        frameEl.dataset.frameIndex = String(fIdx);
+        frameEl.setAttribute('aria-current', fIdx === 0 ? 'step' : 'false');
+
+        if (frame?.font) {
+            const fontFamily = resolveFontFamily(frame.font);
+            if (fontFamily) frameEl.style.fontFamily = fontFamily;
+        }
+
+        const renderer = rendererMap[frameType] ?? renderStandardSlide;
+        renderer(frameEl, frame);
+
+        const content = document.createElement('div');
+        content.className = 'slide__content';
+        while (frameEl.firstChild) {
+            content.appendChild(frameEl.firstChild);
+        }
+        frameEl.appendChild(content);
+        track.appendChild(frameEl);
+    });
+
+    section.appendChild(track);
+
+    if (frames.length > 1) {
+        const rail = document.createElement('nav');
+        rail.className = 'slide__frame-rail';
+        rail.setAttribute('aria-label', 'Slide frames');
+
+        frames.forEach((frame, fIdx) => {
+            const pip = document.createElement('button');
+            pip.type = 'button';
+            pip.className = `slide__frame-pip${fIdx === 0 ? ' is-active' : ''}`;
+            pip.dataset.frameTarget = String(fIdx);
+            const labelText = getPlainSlideText(frame?.headline ?? frame?.title ?? frame?.quote ?? '');
+            const pipTitle = labelText ? `Frame ${fIdx + 1}: ${labelText}` : `Frame ${fIdx + 1} of ${frames.length}`;
+            pip.setAttribute('aria-label', pipTitle);
+            pip.title = pipTitle;
+            pip.setAttribute('aria-current', fIdx === 0 ? 'step' : 'false');
+            pip.addEventListener('click', (event) => {
+                event.stopPropagation();
+                setActiveFrame(fIdx, { scroll: true });
+            });
+            rail.appendChild(pip);
+        });
+
+        section.appendChild(rail);
+
+        const cue = document.createElement('button');
+        cue.type = 'button';
+        cue.className = 'slide__frame-cue';
+        cue.setAttribute('aria-label', 'Next frame in this slide');
+        cue.title = 'Scroll or press ↓ for next frame';
+        cue.innerHTML = `<span>Scroll · ${frames.length} frames</span><svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m18 13-6 6-6-6"/></svg>`;
+        cue.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const active = Number.parseInt(section.dataset.activeFrame || '0', 10) || 0;
+            setActiveFrame(active + 1, { scroll: true });
+        });
+        section.appendChild(cue);
+    }
+
+    const firstFrame = getFrameAt(slide, 0);
+    const overviewLabel =
+        manualBadgeValue ||
+        getPlainSlideText(
+            slide.eyebrow ?? firstFrame?.eyebrow ?? firstFrame?.title ?? firstFrame?.headline ?? firstFrame?.type ?? ''
+        );
+    const frameTag = frames.length > 1 ? ` · ${frames.length}F` : '';
+    section.dataset.badge = overviewLabel ? ` · ${overviewLabel}${frameTag}` : frameTag;
+
+    return section;
+}
+
 function getSlideAriaLabel(slide, index) {
+    const first = getFrameAt(slide, 0);
     const title = getPlainSlideText(
         slide.title ??
         slide.headline ??
         slide.quote ??
         slide.eyebrow ??
+        first?.title ??
+        first?.headline ??
+        first?.quote ??
         slide.badge
     );
     return title ? `Slide ${index + 1}: ${title}` : `Slide ${index + 1}`;
@@ -414,6 +520,15 @@ export function renderQuoteSlide(section, slide) {
         addSafeVariantClasses(section, 'slide--quote--', slide.variant);
     }
 
+    if (slide.variant === 'image-bg' && slide.image?.src) {
+        const bgImg = document.createElement('img');
+        bgImg.className = 'slide__quote-bg-img';
+        bgImg.src = slide.image.src;
+        bgImg.alt = '';
+        bgImg.setAttribute('aria-hidden', 'true');
+        section.appendChild(bgImg);
+    }
+
     const quoteText = slide.quote ?? slide.headline ?? '';
     const quote = document.createElement('blockquote');
     setRichContent(quote, quoteText);
@@ -611,13 +726,16 @@ export function renderGraphSlide(section, slide) {
     const content = document.createElement('div');
     content.className = 'slide__graph';
 
-    if (slide.title) {
+    const headingText = slide.title || slide.headline;
+    if (headingText) {
         const title = document.createElement('h2');
-        title.textContent = slide.title;
+        setRichContent(title, headingText);
         content.appendChild(title);
     }
 
-    if (slide.description && !slide.imageData) {
+    const graphSrc = slide.image?.src || slide.imageData || '';
+
+    if (slide.description && !graphSrc) {
         const description = document.createElement('p');
         description.className = 'graph-description';
         description.textContent = slide.description;
@@ -627,16 +745,22 @@ export function renderGraphSlide(section, slide) {
     const graphContainer = document.createElement('div');
     graphContainer.className = 'graph-container';
 
-    if (slide.imageData) {
-        const img = document.createElement('img');
-        img.className = 'graph-image';
-        img.src = slide.imageData;
-        img.alt = slide.description || 'Generated graph';
-        img.dataset.orientation = normalizeOrientation(slide.orientation);
+    if (graphSrc) {
+        const img = createImage(
+            {
+                ...(typeof slide.image === 'object' ? slide.image : {}),
+                src: graphSrc,
+                alt: slide.image?.alt || slide.description || 'Generated graph',
+                orientation: slide.image?.orientation || slide.orientation,
+            },
+            'graph-image'
+        );
+        img.dataset.orientation = normalizeOrientation(slide.image?.orientation || slide.orientation);
 
         const regenerateBtn = document.createElement('button');
+        regenerateBtn.type = 'button';
         regenerateBtn.className = 'graph-regenerate-btn';
-        regenerateBtn.textContent = '🔄 Regenerate';
+        regenerateBtn.textContent = 'Regenerate chart';
         regenerateBtn.addEventListener('click', () => generateGraphImage(slide, graphContainer));
 
         graphContainer.appendChild(img);
@@ -644,7 +768,7 @@ export function renderGraphSlide(section, slide) {
     } else {
         const placeholder = createImagePlaceholder(
             {
-                alt: slide.description || 'Describe and generate graph',
+                alt: slide.description || 'Describe and generate chart',
                 __magicHandler: async () => generateGraphImage(slide, graphContainer),
             },
             'graph-placeholder',

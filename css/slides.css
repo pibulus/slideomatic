@@ -34,9 +34,10 @@
   justify-content: safe center;
   align-items: stretch;
   opacity: 0;
-  transform: translate3d(0, 20px, 0) scale(0.99);
-  transition: opacity 400ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
-              transform 400ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  transform: translate3d(24px, 0, 0) scale(0.992);
+  transition: opacity 240ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+              transform 240ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+              right 240ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   background: var(--slide-bg, var(--color-bg));
   border: var(--slide-border-width, var(--border-width)) solid var(--slide-border-color, var(--color-ink));
   /* Full bleed: the chunky border is the frame. Rounded corners let the
@@ -590,6 +591,10 @@
   aspect-ratio: 1 / 1;
 }
 
+.slide[data-dir="prev"] {
+  transform: translate3d(-24px, 0, 0) scale(0.992);
+}
+
 .slide.is-active {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
@@ -598,7 +603,176 @@
 
 .slide.is-leaving {
   opacity: 0;
-  transform: translate3d(0, -20px, 0) scale(0.99);
+  transform: translate3d(-24px, 0, 0) scale(0.992);
+}
+
+.slide.is-leaving[data-dir="prev"] {
+  transform: translate3d(24px, 0, 0) scale(0.992);
+}
+
+/* Explicit fit overrides (works for data URLs, Blobs, and CDN URLs alike) */
+.slide img[data-fit="cover"] {
+  object-fit: cover !important;
+}
+
+.slide img[data-fit="contain"] {
+  object-fit: contain !important;
+}
+
+/* ===================================================================
+   MULTI-FRAME SLIDES (Vertical Scroll-Snap Modular Frames)
+   =================================================================== */
+
+.slide--multiframe {
+  padding: 0 !important;
+  overflow: hidden !important;
+  display: block;
+}
+
+.slide--multiframe > .badge--pinned {
+  position: absolute;
+  top: clamp(20px, 3.6vh, 42px);
+  left: var(--slide-space-inline, clamp(32px, 5vw, 96px));
+  z-index: 4;
+  pointer-events: none;
+}
+
+.slide__frame-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.slide__frame {
+  position: relative;
+  min-height: 100%;
+  width: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  padding: calc(var(--slide-space-block, clamp(24px, 5vh, 64px)) + 52px)
+           clamp(64px, 7vw, 108px)
+           calc(var(--space-xs, 16px) + var(--hud-clearance, 96px))
+           var(--slide-space-inline, clamp(32px, 5vw, 96px));
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: stretch;
+  box-sizing: border-box;
+}
+
+.slide__frame-rail {
+  position: absolute;
+  top: 50%;
+  right: clamp(14px, 2.2vw, 28px);
+  transform: translateY(-50%);
+  z-index: var(--z-frame-rail, 4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 7px;
+  border-radius: 999px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  background: rgba(251, 241, 228, 0.9);
+  box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.16);
+  backdrop-filter: blur(6px);
+}
+
+.slide__frame-pip {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  transition: height 180ms var(--ease-out, ease-out), background 150ms ease, transform 120ms ease;
+}
+
+.slide__frame-pip::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.slide__frame-pip:hover {
+  background: rgba(var(--warm-black-rgb), 0.3);
+}
+
+.slide__frame-pip.is-active {
+  height: 26px;
+  background: var(--ui-ink, #1e1714);
+}
+
+.slide__frame-pip:focus-visible {
+  outline: 2.5px solid var(--riso-blue, #0078BF);
+  outline-offset: 2px;
+}
+
+.slide__frame-cue {
+  appearance: none;
+  position: absolute;
+  right: clamp(18px, 3vw, 36px);
+  bottom: calc(var(--hud-clearance, 96px) + 6px);
+  z-index: var(--z-frame-rail, 4);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  border-radius: 999px;
+  background: rgba(251, 241, 228, 0.94);
+  color: var(--ui-ink, #1e1714);
+  font-family: var(--ui-font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 rgba(var(--warm-black-rgb), 0.16);
+  transition: transform 120ms ease, box-shadow 120ms ease, opacity 180ms ease;
+}
+
+.slide__frame-cue[hidden] {
+  display: none;
+}
+
+.slide__frame-cue:hover {
+  transform: translateY(-1px);
+  box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.22);
+}
+
+@media (max-width: 768px) {
+  .slide--multiframe > .badge--pinned {
+    top: 16px;
+    left: 16px;
+  }
+
+  .slide__frame {
+    padding: 66px 20px calc(24px + var(--hud-clearance, 88px));
+  }
+
+  .slide__frame-rail {
+    right: 8px;
+    padding: 8px 5px;
+    gap: 6px;
+  }
+
+  .slide__frame-cue {
+    right: 12px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    font-size: 0.66rem;
+    padding: 5px 10px;
+  }
 }
 
 .slide h1,
@@ -1324,16 +1498,36 @@ div.image-placeholder-wrapper .image-placeholder {
 
 /* Image Background Variant */
 .slide--quote--image-bg {
+  position: relative;
   color: var(--warm-white);
-  text-shadow: 0 2px 4px rgba(var(--warm-black-rgb),0.5);
+  text-shadow: 0 2px 4px rgba(var(--warm-black-rgb), 0.5);
+  overflow: hidden;
+}
+
+.slide__quote-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  pointer-events: none;
 }
 
 .slide--quote--image-bg::before {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(rgba(var(--warm-black-rgb),0.4), rgba(var(--warm-black-rgb),0.7));
-  z-index: -1;
+  background: linear-gradient(rgba(var(--warm-black-rgb), 0.45), rgba(var(--warm-black-rgb), 0.72));
+  z-index: 1;
+  pointer-events: none;
+}
+
+.slide--quote--image-bg > .slide__content,
+.slide--quote--image-bg blockquote,
+.slide--quote--image-bg cite {
+  position: relative;
+  z-index: 2;
 }
 
 .slide--quote--image-bg blockquote {

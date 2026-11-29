@@ -1,38 +1,34 @@
 // ═══════════════════════════════════════════════════════════════════════════
-// Slide Actions Module
-// ═══════════════════════════════════════════════════════════════════════════
-//
-// Manages slide mutations (insert, remove, replace) and keeps DOM/state in sync.
-// Centralizing these helpers avoids duplicating logic across the edit drawer,
-// keyboard shortcuts, and other controllers.
-//
-// Dependencies: state.js, utils.js, navigation.js, deck-persistence.js,
-//                slide-rendering.js, dom-refs.js, slide-index.js
-// Used by: main.js, edit-drawer.js, keyboard-nav.js
-//
+// Slide Actions Module (Mutations, Undo/Redo, Multi-Frame Safe Replacement)
 // ═══════════════════════════════════════════════════════════════════════════
 
 import {
   slides,
   slideElements,
   currentIndex,
+  currentFrameIndex,
   isOverview,
   slideScrollPositions,
+  slideFramePositions,
   overviewCursor,
   setSlides,
   setSlideElements,
   setCurrentIndex,
+  setCurrentFrameIndex,
   setOverviewCursor,
+  setActiveDeckId,
+  setDeckStorageKey,
 } from './state.js';
 import { validateSlides } from './validation.js';
-import { persistSlides } from './deck-persistence.js';
-import { clamp } from './utils.js';
+import { persistSlides, generateDeckId } from './deck-persistence.js';
+import { clamp, deepClone } from './utils.js';
 import {
   updateTotalCounter,
   updateOverviewLayout,
   highlightOverviewSlide,
   updateHud,
   setActiveSlide,
+  rebindActiveSlideFrames,
 } from './navigation.js';
 import {
   refreshSlideIndex,
@@ -48,60 +44,141 @@ let createSlideHook = () => {
 };
 let renderEmptyStateHook = () => {};
 let cleanupSlideAssetsHook = () => {};
-let cleanupAllSlideAssetsHook = () => {};
 let getCurrentThemeHook = () => null;
 let deriveDeckNameHook = () => 'Untitled Deck';
 let applyThemeHook = () => {};
 let setCurrentThemeHook = () => {};
+let onDeckRestoredHook = () => {};
 
-export function registerSlideActionHooks(hooks = {}) {
-  if (typeof hooks.showHudStatus === 'function') {
-    showHudStatusHook = hooks.showHudStatus;
-  }
-  if (typeof hooks.hideHudStatus === 'function') {
-    hideHudStatusHook = hooks.hideHudStatus;
-  }
-  if (typeof hooks.createSlide === 'function') {
-    createSlideHook = hooks.createSlide;
-  }
-  if (typeof hooks.renderEmptyState === 'function') {
-    renderEmptyStateHook = hooks.renderEmptyState;
-  }
-  if (typeof hooks.cleanupSlideAssets === 'function') {
-    cleanupSlideAssetsHook = hooks.cleanupSlideAssets;
-  }
-  if (typeof hooks.cleanupAllSlideAssets === 'function') {
-    cleanupAllSlideAssetsHook = hooks.cleanupAllSlideAssets;
-  }
-  if (typeof hooks.getCurrentTheme === 'function') {
-    getCurrentThemeHook = hooks.getCurrentTheme;
-  }
-  if (typeof hooks.deriveDeckName === 'function') {
-    deriveDeckNameHook = hooks.deriveDeckName;
-  }
-  if (typeof hooks.applyTheme === 'function') {
-    applyThemeHook = hooks.applyTheme;
-  }
-  if (typeof hooks.setCurrentTheme === 'function') {
-    setCurrentThemeHook = hooks.setCurrentTheme;
-  }
+// 30-step in-memory Undo/Redo stack
+const MAX_UNDO_STEPS = 30;
+const undoStack = [];
+const redoStack = [];
+let lastCoalescedAt = 0;
+let lastCoalescedTag = '';
+
+export function clearUndoHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  lastCoalescedAt = 0;
+  lastCoalescedTag = '';
 }
 
-function shiftScrollPositions(startIndex, delta) {
-  if (!slideScrollPositions.size || delta === 0) return;
+/**
+ * Capture current slides snapshot before a mutation.
+ * Pass `coalesceTag` (e.g. 'typing:2:0') to coalesce rapid keystroke autosaves.
+ */
+export function pushUndoSnapshot({ coalesceTag = '' } = {}) {
+  const now = Date.now();
+  if (coalesceTag && coalesceTag === lastCoalescedTag && now - lastCoalescedAt < 1800) {
+    lastCoalescedAt = now;
+    return;
+  }
+  undoStack.push({
+    slides: deepClone(slides),
+    index: currentIndex,
+    frameIndex: currentFrameIndex,
+  });
+  if (undoStack.length > MAX_UNDO_STEPS) {
+    undoStack.shift();
+  }
+  redoStack.length = 0;
+  lastCoalescedTag = coalesceTag;
+  lastCoalescedAt = now;
+}
+
+export function undoSlides() {
+  if (!undoStack.length) {
+    showHudStatusHook('Nothing to undo', 'info');
+    setTimeout(hideHudStatusHook, 1200);
+    return false;
+  }
+  cancelPendingEditDrawerWork();
+  redoStack.push({
+    slides: deepClone(slides),
+    index: currentIndex,
+    frameIndex: currentFrameIndex,
+  });
+  const snapshot = undoStack.pop();
+  lastCoalescedTag = '';
+  setSlides(snapshot.slides);
+  reloadDeck({ targetIndex: snapshot.index, targetFrame: snapshot.frameIndex, focus: true });
+  persistSlides({ silent: true });
+  onDeckRestoredHook();
+  showHudStatusHook('Undone', 'info');
+  setTimeout(hideHudStatusHook, 1200);
+  return true;
+}
+
+export function redoSlides() {
+  if (!redoStack.length) {
+    showHudStatusHook('Nothing to redo', 'info');
+    setTimeout(hideHudStatusHook, 1200);
+    return false;
+  }
+  cancelPendingEditDrawerWork();
+  undoStack.push({
+    slides: deepClone(slides),
+    index: currentIndex,
+    frameIndex: currentFrameIndex,
+  });
+  const snapshot = redoStack.pop();
+  lastCoalescedTag = '';
+  setSlides(snapshot.slides);
+  reloadDeck({ targetIndex: snapshot.index, targetFrame: snapshot.frameIndex, focus: true });
+  persistSlides({ silent: true });
+  onDeckRestoredHook();
+  showHudStatusHook('Redone', 'info');
+  setTimeout(hideHudStatusHook, 1200);
+  return true;
+}
+
+export function registerSlideActionHooks(hooks = {}) {
+  if (typeof hooks.showHudStatus === 'function') showHudStatusHook = hooks.showHudStatus;
+  if (typeof hooks.hideHudStatus === 'function') hideHudStatusHook = hooks.hideHudStatus;
+  if (typeof hooks.createSlide === 'function') createSlideHook = hooks.createSlide;
+  if (typeof hooks.renderEmptyState === 'function') renderEmptyStateHook = hooks.renderEmptyState;
+  if (typeof hooks.cleanupSlideAssets === 'function') cleanupSlideAssetsHook = hooks.cleanupSlideAssets;
+  if (typeof hooks.getCurrentTheme === 'function') getCurrentThemeHook = hooks.getCurrentTheme;
+  if (typeof hooks.deriveDeckName === 'function') deriveDeckNameHook = hooks.deriveDeckName;
+  if (typeof hooks.applyTheme === 'function') applyThemeHook = hooks.applyTheme;
+  if (typeof hooks.setCurrentTheme === 'function') setCurrentThemeHook = hooks.setCurrentTheme;
+  if (typeof hooks.onDeckRestored === 'function') onDeckRestoredHook = hooks.onDeckRestored;
+}
+
+function shiftMapKeys(map, startIndex, delta) {
+  if (!map.size || delta === 0) return;
   const updated = new Map();
-  slideScrollPositions.forEach((value, key) => {
+  map.forEach((value, key) => {
     if (key >= startIndex) {
       const nextKey = key + delta;
-      if (nextKey >= 0) {
-        updated.set(nextKey, value);
-      }
+      if (nextKey >= 0) updated.set(nextKey, value);
     } else {
       updated.set(key, value);
     }
   });
-  slideScrollPositions.clear();
-  updated.forEach((value, key) => slideScrollPositions.set(key, value));
+  map.clear();
+  updated.forEach((value, key) => map.set(key, value));
+}
+
+function moveMapKey(map, fromIndex, toIndex) {
+  if (!map.size || fromIndex === toIndex) return;
+  const next = new Map();
+  const minIdx = Math.min(fromIndex, toIndex);
+  const maxIdx = Math.max(fromIndex, toIndex);
+  map.forEach((val, idx) => {
+    if (idx === fromIndex) {
+      next.set(toIndex, val);
+    } else if (fromIndex < toIndex && idx > fromIndex && idx <= toIndex) {
+      next.set(idx - 1, val);
+    } else if (fromIndex > toIndex && idx >= toIndex && idx < fromIndex) {
+      next.set(idx + 1, val);
+    } else if (idx < minIdx || idx > maxIdx) {
+      next.set(idx, val);
+    }
+  });
+  map.clear();
+  next.forEach((val, key) => map.set(key, val));
 }
 
 function reindexSlides(startIndex = 0) {
@@ -117,12 +194,17 @@ function reindexSlides(startIndex = 0) {
 }
 
 export function insertSlideAt(index, slideData, options = {}) {
-  const { activate = false } = options;
+  const { activate = false, recordUndo = true, persist = true } = options;
   if (index < 0) index = 0;
   if (index > slides.length) index = slides.length;
 
+  if (recordUndo) {
+    pushUndoSnapshot();
+  }
+
   slides.splice(index, 0, slideData);
-  shiftScrollPositions(index, 1);
+  shiftMapKeys(slideScrollPositions, index, 1);
+  shiftMapKeys(slideFramePositions, index, 1);
 
   const newSlideElement = createSlideHook(slideData, index);
   if (isOverview) {
@@ -164,7 +246,7 @@ export function insertSlideAt(index, slideData, options = {}) {
     if (isOverview) {
       highlightOverviewSlide(index);
     } else {
-      setActiveSlide(index);
+      setActiveSlide(index, 0);
     }
   } else if (!isOverview) {
     updateHud();
@@ -174,14 +256,20 @@ export function insertSlideAt(index, slideData, options = {}) {
   }
 
   updateSlideIndexHighlight(isOverview ? overviewCursor : currentIndex);
-  persistSlides();
+  if (persist) {
+    persistSlides();
+  }
 
   return newSlideElement;
 }
 
 export function removeSlideAt(index, options = {}) {
-  const { focus = true } = options;
+  const { focus = true, recordUndo = true } = options;
   if (index < 0 || index >= slides.length) return;
+
+  if (recordUndo) {
+    pushUndoSnapshot();
+  }
 
   cancelPendingEditDrawerWork();
   cleanupSlideAssetsHook(slides[index]);
@@ -189,7 +277,9 @@ export function removeSlideAt(index, options = {}) {
   slides.splice(index, 1);
   persistSlides();
   slideScrollPositions.delete(index);
-  shiftScrollPositions(index + 1, -1);
+  slideFramePositions.delete(index);
+  shiftMapKeys(slideScrollPositions, index + 1, -1);
+  shiftMapKeys(slideFramePositions, index + 1, -1);
 
   const [removedElement] = slideElements.splice(index, 1);
   if (removedElement && removedElement.parentElement) {
@@ -201,6 +291,7 @@ export function removeSlideAt(index, options = {}) {
     renderEmptyStateHook();
     updateTotalCounter(0);
     setCurrentIndex(0);
+    setCurrentFrameIndex(0);
     updateHud();
     refreshSlideIndex();
     updateOverviewLayout();
@@ -222,24 +313,27 @@ export function removeSlideAt(index, options = {}) {
   const nextIndex = clamp(currentIndex >= index ? currentIndex - 1 : currentIndex, 0, slideElements.length - 1);
 
   if (focus) {
-    setActiveSlide(nextIndex);
+    setActiveSlide(nextIndex, 0);
   } else {
     setCurrentIndex(nextIndex);
+    setCurrentFrameIndex(0);
     updateHud();
     updateSlideIndexHighlight(currentIndex);
   }
 }
 
 export function replaceSlideAt(index, options = {}) {
-  const { focus = true, persist = true } = options;
+  const { focus = false, persist = true, frameIndex = null } = options;
   if (index < 0 || index >= slides.length) return;
 
   const existing = slideElements[index];
   if (!existing || !existing.parentElement) {
-    reloadDeck({ targetIndex: index, focus });
-    if (persist) {
-      persistSlides();
-    }
+    reloadDeck({
+      targetIndex: index,
+      targetFrame: frameIndex ?? currentFrameIndex,
+      focus,
+    });
+    if (persist) persistSlides();
     return;
   }
 
@@ -262,18 +356,26 @@ export function replaceSlideAt(index, options = {}) {
   slideElements[index] = newSlide;
 
   const wasActive = index === currentIndex && !isOverview;
+  const targetFrame = frameIndex !== null ? frameIndex : currentFrameIndex;
+
   if (wasActive) {
     newSlide.classList.add('is-active');
     newSlide.style.visibility = 'visible';
     newSlide.style.pointerEvents = 'auto';
     newSlide.setAttribute('aria-hidden', 'false');
-    const scrollOffset = slideScrollPositions.get(index) ?? previousScroll ?? 0;
-    requestAnimationFrame(() => {
-      newSlide.scrollTop = scrollOffset;
-      if (focus) {
-        newSlide.focus({ preventScroll: true });
-      }
-    });
+
+    if (newSlide.classList.contains('slide--multiframe')) {
+      rebindActiveSlideFrames(newSlide, index, targetFrame);
+    } else {
+      rebindActiveSlideFrames(newSlide, index, 0);
+      const scrollOffset = slideScrollPositions.get(index) ?? previousScroll ?? 0;
+      requestAnimationFrame(() => {
+        newSlide.scrollTop = scrollOffset;
+        if (focus) {
+          newSlide.focus({ preventScroll: true });
+        }
+      });
+    }
   } else if (isOverview) {
     newSlide.style.visibility = 'visible';
     newSlide.style.pointerEvents = 'auto';
@@ -306,24 +408,9 @@ export function moveSlide(fromIndex, toIndex) {
     return false;
   }
 
-  if (slideScrollPositions.size) {
-    const nextScrolls = new Map();
-    const minIdx = Math.min(fromIndex, toIndex);
-    const maxIdx = Math.max(fromIndex, toIndex);
-    slideScrollPositions.forEach((scrollTop, idx) => {
-      if (idx === fromIndex) {
-        nextScrolls.set(toIndex, scrollTop);
-      } else if (fromIndex < toIndex && idx > fromIndex && idx <= toIndex) {
-        nextScrolls.set(idx - 1, scrollTop);
-      } else if (fromIndex > toIndex && idx >= toIndex && idx < fromIndex) {
-        nextScrolls.set(idx + 1, scrollTop);
-      } else if (idx < minIdx || idx > maxIdx) {
-        nextScrolls.set(idx, scrollTop);
-      }
-    });
-    slideScrollPositions.clear();
-    nextScrolls.forEach((val, key) => slideScrollPositions.set(key, val));
-  }
+  pushUndoSnapshot();
+  moveMapKey(slideScrollPositions, fromIndex, toIndex);
+  moveMapKey(slideFramePositions, fromIndex, toIndex);
 
   const [movedSlide] = slides.splice(fromIndex, 1);
   slides.splice(toIndex, 0, movedSlide);
@@ -353,7 +440,7 @@ export function moveSlide(fromIndex, toIndex) {
     highlightOverviewSlide(toIndex, { scroll: false });
     updateSlideIndexHighlight(toIndex);
   } else {
-    setActiveSlide(toIndex);
+    setActiveSlide(toIndex, slideFramePositions.get(toIndex) || 0);
     updateSlideIndexHighlight(toIndex);
   }
 
@@ -364,7 +451,7 @@ export function moveSlide(fromIndex, toIndex) {
 export function downloadDeck(filename) {
   const currentTheme = getCurrentThemeHook();
   const deckName = deriveDeckNameHook(slides);
-  
+
   const payload = {
     format: 'slideomatic/v1',
     version: 1,
@@ -382,7 +469,6 @@ export function downloadDeck(filename) {
   const link = document.createElement('a');
   link.href = url;
 
-  // Use provided filename or derive from deck name
   let finalFilename = filename;
   if (!finalFilename) {
     const safeName = deckName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -394,12 +480,10 @@ export function downloadDeck(filename) {
   try {
     link.click();
   } finally {
-    // Always clean up, even if the click/navigation throws — otherwise the
-    // blob URL leaks and compounds across repeated downloads.
     link.remove();
     URL.revokeObjectURL(url);
   }
-  showHudStatusHook('💾 Deck downloaded', 'success');
+  showHudStatusHook('Deck downloaded', 'success');
   setTimeout(hideHudStatusHook, 1600);
 }
 
@@ -412,12 +496,14 @@ export function loadDeckFile(file) {
       const parsed = JSON.parse(e.target.result);
       let newSlides = null;
       let theme = null;
+      let importedName = null;
 
       if (Array.isArray(parsed)) {
         newSlides = parsed;
       } else if (parsed && typeof parsed === 'object') {
         newSlides = Array.isArray(parsed.slides) ? parsed.slides : null;
         theme = parsed.theme;
+        importedName = parsed.meta?.name || null;
       }
 
       if (!newSlides) {
@@ -425,9 +511,19 @@ export function loadDeckFile(file) {
       }
 
       validateSlides(newSlides);
-
       cancelPendingEditDrawerWork();
-      cleanupAllSlideAssetsHook();
+      clearUndoHistory();
+
+      // Fork a fresh local deck ID so importing a JSON file never overwrites
+      // the active saved deck or deletes its uploaded assets.
+      const freshDeckId = generateDeckId();
+      setActiveDeckId(freshDeckId);
+      setDeckStorageKey(null);
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const nextUrl = `/deck.html?deck=${encodeURIComponent(freshDeckId)}`;
+        window.history.replaceState({ slide: 0 }, '', nextUrl);
+      }
+
       setSlides(newSlides);
 
       if (theme) {
@@ -435,22 +531,22 @@ export function loadDeckFile(file) {
         setCurrentThemeHook(theme, { source: '__upload__' });
       }
 
-      reloadDeck({ targetIndex: 0 });
-      const persisted = persistSlides();
+      reloadDeck({ targetIndex: 0, targetFrame: 0 });
+      const persisted = persistSlides({ customName: importedName || undefined });
 
       if (persisted) {
-        showHudStatusHook(`📂 Loaded ${newSlides.length} slides`, 'success');
-        setTimeout(hideHudStatusHook, 1600);
+        showHudStatusHook(`Loaded ${newSlides.length} slides`, 'success');
+        setTimeout(hideHudStatusHook, 1800);
       }
     } catch (error) {
       console.error('Failed to load deck:', error);
-      showHudStatusHook(`❌ Failed to load deck: ${error.message}`, 'error');
-      setTimeout(hideHudStatusHook, 3000);
+      showHudStatusHook(`Could not load deck: ${error.message}`, 'error');
+      setTimeout(hideHudStatusHook, 3200);
     }
   };
 
   reader.onerror = () => {
-    showHudStatusHook('❌ Could not read that file — try again', 'error');
+    showHudStatusHook('Could not read that file — try again', 'error');
     setTimeout(hideHudStatusHook, 3000);
   };
 
@@ -465,12 +561,11 @@ export function handleDeckUpload(event) {
 }
 
 export function reloadDeck(options = {}) {
-  const { targetIndex = currentIndex, focus = true } = options;
+  const { targetIndex = currentIndex, targetFrame = 0, focus = true } = options;
   slidesRoot.innerHTML = '';
   slideScrollPositions.clear();
+  slideFramePositions.clear();
 
-  // _schema and junk entries are stripped in setSlides(), so slides ↔ DOM
-  // elements stay index-aligned for editing and navigation.
   updateTotalCounter(slides.length);
 
   if (!Array.isArray(slides) || slides.length === 0) {
@@ -500,8 +595,9 @@ export function reloadDeck(options = {}) {
   );
 
   if (focus) {
-    setActiveSlide(clampedIndex);
+    setActiveSlide(clampedIndex, targetFrame);
   } else {
     setCurrentIndex(clampedIndex);
+    setCurrentFrameIndex(targetFrame);
   }
 }

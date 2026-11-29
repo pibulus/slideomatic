@@ -1,9 +1,11 @@
 import { CONFIG, debug } from './constants.js';
 import { showHudStatus, hideHudStatus } from './hud.js';
 import { formatBytes, fileToBase64 } from './utils.js';
-import { slideElements, isOverview, currentIndex } from './state.js';
+import { slides, slideElements, isOverview, currentIndex, currentFrameIndex } from './state.js';
 import { replaceSlideAt } from './slide-actions.js';
 import { setActiveSlide } from './navigation.js';
+import { getFrameAt, updateFrameInSlide } from './slide-frames.js';
+import { addImageToSlide, canAddMoreImages } from './slide-image-ui.js';
 import {
     updateSlideImage,
     findSlideIndexForPlaceholder,
@@ -11,98 +13,129 @@ import {
 } from './image-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Image Upload Module
+// Unified Image Compression & Ingestion Pipeline
 // ═══════════════════════════════════════════════════════════════════════════
-
-// browser-image-compression is loaded as a UMD <script> and attaches itself to
-// window.imageCompression. This module reads that global directly — a bare
-// `var imageCompression;` here would create a module-scoped binding that
-// shadows the global and is always undefined, silently disabling compression.
 
 const MAX_IMAGE_BYTES = CONFIG.IMAGE.MAX_BYTES;
 const TARGET_IMAGE_BYTES = CONFIG.IMAGE.TARGET_BYTES;
 
-export async function handleImageUpload(file, placeholderElement, imageConfig = {}) {
-    if (!file.type.startsWith('image/')) {
-        showImageError(placeholderElement, 'Please drop an image file');
-        return;
+/**
+ * Compress any File/Blob and attempt Netlify Blob upload with clean local fallback.
+ * Used uniformly by stage drop/click, global paste, edit drawer, stock search, and AI images.
+ */
+export async function processImageFile(file, { alt = '', tryUpload = true } = {}) {
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
+        throw new Error('Please choose an image file');
     }
 
-    const text = placeholderElement.querySelector('.image-placeholder__text');
-    const icon = placeholderElement.querySelector('.image-placeholder__icon');
-    const progressBar = placeholderElement.querySelector('.image-placeholder__progress');
-    const progressFill = placeholderElement.querySelector('.image-placeholder__progress-fill');
+    const { file: compressedFile, format: outputFormat, hitSoftLimit } = await compressImage(file);
+    const resolvedFormat = compressedFile.type || outputFormat || file.type || 'image/webp';
+    const sizeInBytes = compressedFile.size;
+    const sizeLabel = formatBytes(sizeInBytes);
 
-    const originalText = text.textContent;
-    const originalIcon = icon.textContent;
+    if (sizeInBytes > MAX_IMAGE_BYTES) {
+        throw new Error(`Image still too large (${sizeLabel}); try a smaller source.`);
+    }
 
-    text.textContent = 'Compressing...';
-    icon.textContent = '⏳';
-    placeholderElement.disabled = true;
+    const dataUrl = await fileToBase64(compressedFile);
+    let uploadResult = null;
+    let usedInlineFallback = !tryUpload;
 
-    if (progressBar) progressBar.classList.add('is-visible');
-    if (progressFill) progressFill.style.width = '10%';
-
-    let hadError = false;
-
-    try {
-        if (progressFill) progressFill.style.width = '30%';
-        const { file: compressedFile, format: outputFormat, hitSoftLimit } = await compressImage(file);
-        if (progressFill) progressFill.style.width = '60%';
-        const resolvedFormat = compressedFile.type || outputFormat || file.type || 'image/webp';
-        const sizeInBytes = compressedFile.size;
-        const sizeLabel = formatBytes(sizeInBytes);
-
-        if (sizeInBytes > MAX_IMAGE_BYTES) {
-            throw new Error(`Image still too large (${sizeLabel}); try a smaller original.`);
-        }
-
-        const dataUrl = await fileToBase64(compressedFile);
-        let uploadResult = null;
-        let usedInlineFallback = false;
-
+    if (tryUpload) {
         try {
-            text.textContent = 'Uploading...';
-            if (progressFill) progressFill.style.width = '80%';
             uploadResult = await uploadOptimizedImage({
                 dataUrl,
                 mimeType: resolvedFormat,
-                filename: file.name,
+                filename: file.name || 'image.webp',
                 size: sizeInBytes,
             });
         } catch (uploadError) {
             usedInlineFallback = true;
-            console.warn('Asset upload failed, falling back to inline data', uploadError);
-            showHudStatus('Using local image only — run `netlify dev` to enable sharing', 'warning');
-            setTimeout(hideHudStatus, 2800);
+            debug('Asset upload unavailable, storing inline:', uploadError?.message);
         }
-        
+    }
+
+    return {
+        imageData: {
+            src: uploadResult?.url ?? dataUrl,
+            alt: alt || (file.name || '').replace(/\.[^/.]+$/, ''),
+            originalFilename: file.name || 'image.webp',
+            compressedSize: sizeInBytes,
+            compressedFormat: resolvedFormat,
+            uploadedAt: Date.now(),
+            assetId: uploadResult?.assetId ?? null,
+            storage: uploadResult ? 'netlify-asset' : 'inline',
+        },
+        sizeLabel,
+        hitSoftLimit,
+        usedInlineFallback,
+    };
+}
+
+/**
+ * Compress a raw data:image/* string (such as Gemini PNG output) into a lean
+ * <=500KB WebP/JPEG payload so AI art never blows localStorage or /share caps.
+ */
+export async function compressDataUrl(dataUrl, filename = 'generated-illustration.png', { tryUpload = false } = {}) {
+    try {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        const file = new File([blob], filename, { type: blob.type || 'image/png' });
+        const processed = await processImageFile(file, { tryUpload });
+        return processed.imageData;
+    } catch (error) {
+        debug('compressDataUrl fallback to raw dataUrl:', error?.message);
+        return {
+            src: dataUrl,
+            originalFilename: filename,
+            compressedSize: Math.round((dataUrl.length * 3) / 4),
+            storage: 'inline',
+        };
+    }
+}
+
+export async function handleImageUpload(file, placeholderElement, imageConfig = {}) {
+    const buttonEl = placeholderElement?.classList?.contains('image-placeholder')
+        ? placeholderElement
+        : placeholderElement?.querySelector?.('.image-placeholder') || placeholderElement;
+
+    if (!file.type.startsWith('image/')) {
+        showImageError(buttonEl, 'Please drop an image file');
+        return;
+    }
+
+    const text = buttonEl?.querySelector?.('.image-placeholder__text');
+    const progressBar = buttonEl?.querySelector?.('.image-placeholder__progress');
+    const progressFill = buttonEl?.querySelector?.('.image-placeholder__progress-fill');
+
+    const originalText = text?.textContent || '';
+    if (text) text.textContent = 'Compressing…';
+    if (buttonEl) buttonEl.disabled = true;
+
+    if (progressBar) progressBar.classList.add('is-visible');
+    if (progressFill) progressFill.style.width = '25%';
+
+    let hadError = false;
+
+    try {
+        const { imageData, sizeLabel, hitSoftLimit, usedInlineFallback } = await processImageFile(file, {
+            alt: imageConfig.alt || '',
+            tryUpload: true,
+        });
+
         if (progressFill) progressFill.style.width = '100%';
 
-        const slideIndex = findSlideIndexForPlaceholder(placeholderElement);
+        const slideIndex = findSlideIndexForPlaceholder(buttonEl);
         if (slideIndex !== -1) {
-            updateSlideImage(slideIndex, {
-                src: uploadResult?.url ?? dataUrl,
-                alt: imageConfig.alt || file.name.replace(/\.[^/.]+$/, ''),
-                originalFilename: file.name,
-                compressedSize: sizeInBytes,
-                compressedFormat: resolvedFormat,
-                uploadedAt: Date.now(),
-                assetId: uploadResult?.assetId ?? null,
-                storage: uploadResult ? 'netlify-asset' : 'inline',
-            }, placeholderElement);
-
+            updateSlideImage(slideIndex, imageData, buttonEl);
             debug('Image uploaded, re-rendering slide', slideIndex);
             replaceSlideAt(slideIndex, { focus: false });
             if (!isOverview) {
-                setActiveSlide(slideIndex);
-            }
-            if (hitSoftLimit) {
-                console.warn(`Image for slide ${slideIndex} landed above soft target (${sizeLabel}).`);
+                setActiveSlide(slideIndex, currentFrameIndex);
             }
             const statusType = hitSoftLimit ? 'warning' : 'success';
             const statusMessage = hitSoftLimit
-                ? `Image added (${sizeLabel}) — hit quality floor`
+                ? `Image added (${sizeLabel}) — near size limit`
                 : usedInlineFallback
                     ? `Image added locally (${sizeLabel})`
                     : `Image added (${sizeLabel})`;
@@ -112,20 +145,18 @@ export async function handleImageUpload(file, placeholderElement, imageConfig = 
     } catch (error) {
         hadError = true;
         console.error('Image upload failed:', error);
-        icon.textContent = originalIcon;
-        text.textContent = originalText;
-        showImageError(placeholderElement, error.message);
+        if (text) text.textContent = originalText;
+        showImageError(buttonEl, error.message);
     } finally {
-        placeholderElement.disabled = false;
-        if (!hadError) {
+        if (buttonEl) buttonEl.disabled = false;
+        if (!hadError && text) {
             text.textContent = originalText;
-            icon.textContent = originalIcon;
             delete text.dataset.originalText;
         }
         setTimeout(() => {
             if (progressBar) progressBar.classList.remove('is-visible');
             if (progressFill) progressFill.style.width = '0%';
-        }, 500);
+        }, 400);
     }
 }
 
@@ -144,18 +175,10 @@ export async function compressImage(file) {
     }
 
     const preferredFormats = [];
-    if (file.type !== 'image/webp') {
-        preferredFormats.push('image/webp');
-    }
-    if (file.type && !preferredFormats.includes(file.type)) {
-        preferredFormats.push(file.type);
-    }
-    if (!preferredFormats.includes('image/jpeg')) {
-        preferredFormats.push('image/jpeg');
-    }
-    if (!preferredFormats.includes('image/png')) {
-        preferredFormats.push('image/png');
-    }
+    if (file.type !== 'image/webp') preferredFormats.push('image/webp');
+    if (file.type && !preferredFormats.includes(file.type)) preferredFormats.push(file.type);
+    if (!preferredFormats.includes('image/jpeg')) preferredFormats.push('image/jpeg');
+    if (!preferredFormats.includes('image/png')) preferredFormats.push('image/png');
 
     const dimensionSteps = CONFIG.IMAGE.DIMENSION_STEPS;
     const qualitySteps = CONFIG.IMAGE.QUALITY_STEPS;
@@ -201,31 +224,18 @@ export async function compressImage(file) {
 }
 
 async function uploadOptimizedImage({ dataUrl, mimeType, filename, size }) {
-    try {
-        const response = await fetch('/.netlify/functions/upload-asset', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ dataUrl, mimeType, filename, size }),
-        });
+    const response = await fetch('/.netlify/functions/upload-asset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl, mimeType, filename, size }),
+    });
 
-        let payload = null;
-        try {
-            payload = await response.json();
-        } catch {
-            // Ignore JSON parse error
-        }
-
-        if (!response.ok) {
-            const message = payload?.error || 'Unable to upload image asset';
-            throw new Error(message);
-        }
-
-        return payload;
-    } catch (error) {
-        throw new Error(error.message || 'Asset upload failed');
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+        const message = payload?.error?.message || payload?.error || 'Unable to upload image asset';
+        throw new Error(message);
     }
+    return payload;
 }
 
 export async function handleGlobalPaste(event) {
@@ -237,23 +247,47 @@ export async function handleGlobalPaste(event) {
     const items = event.clipboardData?.items;
     if (!items) return;
 
-    for (let item of items) {
-        if (item.type.startsWith('image/')) {
-            event.preventDefault();
-            const file = item.getAsFile();
-            if (!file) continue;
+    for (const item of items) {
+        if (!item.type.startsWith('image/')) continue;
+        event.preventDefault();
+        const file = item.getAsFile();
+        if (!file) continue;
 
-            const currentSlideElement = slideElements[currentIndex];
-            if (!currentSlideElement) return;
+        const currentSlideElement = slideElements[currentIndex];
+        if (!currentSlideElement) return;
 
-            const placeholder = currentSlideElement.querySelector('.image-placeholder-wrapper');
+        // Scope placeholder search to active frame when multi-frame
+        const searchRoot =
+            currentSlideElement.querySelector(`.slide__frame[data-frame-index="${currentFrameIndex}"]`) ||
+            currentSlideElement;
+        const placeholderBtn = searchRoot.querySelector('.image-placeholder');
 
-            if (placeholder) {
-                await handleImageUpload(file, placeholder);
-            } else {
-                showHudStatus('🖼 This slide type has no image slot', 'info');
-                setTimeout(hideHudStatus, 2000);
-            }
+        if (placeholderBtn) {
+            await handleImageUpload(file, placeholderBtn);
+            return;
         }
+
+        // Standard/split/gallery/grid/pillars/image slides can receive pasted images even without an existing empty slot
+        const slide = slides[currentIndex];
+        const activeUnit = getFrameAt(slide, currentFrameIndex);
+        if (!activeUnit || !canAddMoreImages(activeUnit)) {
+            showHudStatus('Slide image slots are full — remove one in Edit (E) first', 'info');
+            setTimeout(hideHudStatus, 2600);
+            return;
+        }
+
+        showHudStatus('Pasting image…', 'processing');
+        try {
+            const { imageData, sizeLabel } = await processImageFile(file, { tryUpload: true });
+            const nextUnit = addImageToSlide(activeUnit, imageData);
+            slides[currentIndex] = updateFrameInSlide(slide, currentFrameIndex, nextUnit);
+            replaceSlideAt(currentIndex, { focus: false });
+            showHudStatus(`Image pasted (${sizeLabel})`, 'success');
+            setTimeout(hideHudStatus, 2000);
+        } catch (err) {
+            showHudStatus(err?.message || 'Could not paste image', 'error');
+            setTimeout(hideHudStatus, 3000);
+        }
+        return;
     }
 }
