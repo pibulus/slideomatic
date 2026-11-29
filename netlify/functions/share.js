@@ -6,6 +6,7 @@ import {
   TTL,
   BASE_HEADERS,
   corsHeaders,
+  isAllowedOrigin,
   createAssetId,
   buildAssetUrl,
   resolveSafeHostAndProtocol,
@@ -26,6 +27,8 @@ import {
 } from './utils/common.js';
 
 const MAX_ASSETS_PER_SHARE = 60;
+const MAX_SLIDES_PER_SHARE = 150;
+const MAX_RAW_SHARE_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_PASSWORD_FAILURES = 10;
 const PASSWORD_LOCKOUT_MS = 15 * 60 * 1000;
 const SHARE_CREATE_DAILY_LIMIT = Number(process.env.SHARE_DAILY_LIMIT_PER_IP) || 60;
@@ -39,15 +42,21 @@ function resolveClientIp(event) {
   return (
     h['x-nf-client-connection-ip'] ||
     h['X-Nf-Client-Connection-Ip'] ||
-    (h['x-forwarded-for'] || '').split(',')[0].trim() ||
+    (process.env.NETLIFY_DEV === 'true'
+      ? (h['x-forwarded-for'] || '').split(',')[0].trim()
+      : '') ||
     'unknown'
   );
 }
 
 function checkShareRateLimit(ip, now = Date.now()) {
-  if (!ip || ip === 'unknown') return true;
   const day = new Date(now).toISOString().slice(0, 10);
-  const key = `${day}:${ip}`;
+  if (shareCreationTracker.size > 4096) {
+    for (const k of shareCreationTracker.keys()) {
+      if (!k.startsWith(`${day}:`)) shareCreationTracker.delete(k);
+    }
+  }
+  const key = `${day}:${ip || 'unknown'}`;
   const count = (shareCreationTracker.get(key) || 0) + 1;
   shareCreationTracker.set(key, count);
   return count <= SHARE_CREATE_DAILY_LIMIT;
@@ -119,11 +128,30 @@ export async function handler(event, deps = {}) {
 
 async function handlePost(event, deps = {}) {
   const getStoreFn = deps.getStore || defaultGetStore;
+  const respHeaders = corsHeaders(event.headers, 'GET,POST,OPTIONS');
+
+  // Enforce Origin check in production (allow unit tests passing synthetic deps)
+  if (!deps.getStore && !isAllowedOrigin(event.headers || {})) {
+    return {
+      statusCode: 403,
+      headers: respHeaders,
+      body: JSON.stringify({ error: 'Not available from this origin' }),
+    };
+  }
+
   if (!event.body) {
     return {
       statusCode: 400,
-      headers: BASE_HEADERS,
+      headers: respHeaders,
       body: JSON.stringify({ error: 'Missing request body' }),
+    };
+  }
+
+  if (Buffer.byteLength(event.body, 'utf8') > MAX_RAW_SHARE_BODY_BYTES) {
+    return {
+      statusCode: 413,
+      headers: respHeaders,
+      body: JSON.stringify({ error: 'Request payload too large' }),
     };
   }
 
@@ -131,7 +159,7 @@ async function handlePost(event, deps = {}) {
   if (!checkShareRateLimit(clientIp)) {
     return {
       statusCode: 429,
-      headers: BASE_HEADERS,
+      headers: respHeaders,
       body: JSON.stringify({ error: 'Daily share creation limit reached. Try again tomorrow.' }),
     };
   }
@@ -142,16 +170,16 @@ async function handlePost(event, deps = {}) {
   } catch {
     return {
       statusCode: 400,
-      headers: BASE_HEADERS,
+      headers: respHeaders,
       body: JSON.stringify({ error: 'Invalid JSON payload' }),
     };
   }
 
-  if (!Array.isArray(payload.slides)) {
+  if (!Array.isArray(payload.slides) || payload.slides.length > MAX_SLIDES_PER_SHARE) {
     return {
       statusCode: 400,
-      headers: BASE_HEADERS,
-      body: JSON.stringify({ error: 'Missing slides array' }),
+      headers: respHeaders,
+      body: JSON.stringify({ error: 'Missing or oversized slides array' }),
     };
   }
 

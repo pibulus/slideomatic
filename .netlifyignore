@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+.env.*
+docs/
+tests/
+scripts/
+*.md
+sovereign-passport-2026.json
+.DS_Store

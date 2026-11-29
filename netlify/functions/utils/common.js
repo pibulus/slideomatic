@@ -32,7 +32,7 @@ export const CACHE_HEADERS = {
 export const BASE_HEADERS = {
   'Content-Type': 'application/json',
   'Cache-Control': CACHE_HEADERS.NO_STORE,
-  'Access-Control-Allow-Origin': '*',
+  'X-Content-Type-Options': 'nosniff',
   Vary: 'Origin',
 };
 
@@ -47,10 +47,11 @@ const NOUNS = [
 ];
 
 export function corsHeaders(headers = {}, methods = 'GET,POST,OPTIONS') {
-  const origin = headers.origin || headers.Origin || '*';
+  const origin = headers.origin || headers.Origin || '';
+  const allowed = isAllowedOrigin(headers);
   return {
     ...BASE_HEADERS,
-    'Access-Control-Allow-Origin': origin,
+    ...(allowed ? { 'Access-Control-Allow-Origin': origin } : {}),
     'Access-Control-Allow-Methods': methods,
     'Access-Control-Allow-Headers': 'content-type, authorization, x-passport-token, x-share-passphrase',
   };

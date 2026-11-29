@@ -56,6 +56,9 @@ export async function handler(event) {
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, headers, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
+  if (event.body && Buffer.byteLength(event.body, 'utf8') > 2 * 1024 * 1024) {
+    return { statusCode: 413, headers, body: JSON.stringify({ error: 'Payload too large' }) };
+  }
 
   let body;
   try {
@@ -77,10 +80,29 @@ export async function handler(event) {
   const apiKey = visitorKey || process.env.GEMINI_API_KEY || '';
 
   // Origin check + daily budgets, charged only when the HOUSE key is paying.
-  // After the cheap body validation above so junk never touches the budget,
-  // and before the key is used so a blocked request costs nothing.
   const blocked = await guardSpend(event, headers, !visitorKey);
   if (blocked) return blocked;
+
+  // Clamp expensive generation knobs when the shared house key is paying.
+  const safePayload = visitorKey ? payload : (() => {
+    const cloned = { ...payload };
+    const gc = cloned.generationConfig && typeof cloned.generationConfig === 'object'
+      ? { ...cloned.generationConfig }
+      : {};
+    if (gc.candidateCount !== undefined) gc.candidateCount = 1;
+    if (typeof gc.maxOutputTokens === 'number') {
+      gc.maxOutputTokens = Math.min(8192, Math.max(1, Math.floor(gc.maxOutputTokens)));
+    }
+    if (gc.thinkingConfig && typeof gc.thinkingConfig === 'object') {
+      const tc = { ...gc.thinkingConfig };
+      if (typeof tc.thinkingBudget === 'number') {
+        tc.thinkingBudget = Math.min(2048, Math.max(0, Math.floor(tc.thinkingBudget)));
+      }
+      gc.thinkingConfig = tc;
+    }
+    cloned.generationConfig = gc;
+    return cloned;
+  })();
 
   if (!apiKey) {
     return {
@@ -95,7 +117,7 @@ export async function handler(event) {
       fetch(`${GEMINI_BASE}/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(safePayload),
       })
     );
     const text = await res.text();

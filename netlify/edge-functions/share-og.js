@@ -1,4 +1,10 @@
-const SHARE_PATH_PATTERN = /^\/s\/([a-z0-9_-]+)\/?$/i;
+const SHARE_PATH_PATTERN = /^\/s\/([a-z0-9_-]{3,48})\/?$/i;
+
+const GOOD_UNFURL_RE =
+  /googlebot|bingbot|applebot(?!-extended)|duckduckbot|facebookexternalhit|facebot|meta-externalfetcher|twitterbot|discordbot|slackbot|telegrambot|whatsapp|linkedinbot|pinterest|redditbot|bluesky|cardyb|mastodon|pleroma|misskey|signal|embedly|iframely|oembed|skypeuripreview|snapchat|bingpreview|oai-searchbot|chatgpt-user|perplexitybot|claude-searchbot|claude-user|curl/i;
+
+const BAD_BOT_RE =
+  /gptbot|claudebot|anthropic-ai|claude-web|ccbot|bytespider|google-extended|applebot-extended|meta-externalagent|facebookbot|amazonbot|amzn-searchbot|diffbot|omgili|cohere-ai|mistralai-training|ahrefsbot|semrushbot|mj12bot|dotbot|blexbot|dataforseobot|serpstatbot|barkrowler|seekportbot|zoominfobot|petalbot|baiduspider|sogou|yisouspider|scrapy|httrack|zgrab|masscan|nuclei|nikto|sqlmap|wpscan|gobuster|ffuf|acunetix|censys|shodan/i;
 
 function escapeHtml(value = '') {
   return String(value)
@@ -141,6 +147,17 @@ export function rewriteShareHeadHtml(html, meta, shareUrl, origin = 'https://sli
 
 export default async (request, context) => {
   const url = new URL(request.url);
+  const ua = request.headers.get('user-agent') || '';
+  if (ua && !GOOD_UNFURL_RE.test(ua) && BAD_BOT_RE.test(ua)) {
+    return new Response('Forbidden', {
+      status: 403,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'public, max-age=3600',
+        'x-robots-tag': 'noindex, nofollow',
+      },
+    });
+  }
   const match = url.pathname.match(SHARE_PATH_PATTERN);
   if (!match) {
     return context.next();
@@ -176,6 +193,7 @@ export default async (request, context) => {
 
   const headers = new Headers(upstreamResponse.headers);
   headers.set('content-type', 'text/html; charset=UTF-8');
+  headers.set('cache-control', 'public, max-age=300, stale-while-revalidate=3600');
   headers.delete('content-length');
 
   return new Response(nextHtml, {

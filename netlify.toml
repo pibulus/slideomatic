@@ -10,12 +10,8 @@
 # Function configuration
 [functions]
   directory = "netlify/functions"
-  # Individual function timeouts are set in-code or via UI
-  # Local dev will use defaults
 
-# Sweep expired shares + orphaned assets once a day. Without this the expiry
-# metadata cleanup-shares.js writes is never acted on — the function existed
-# but nothing ever triggered it.
+# Sweep expired shares + orphaned assets once a day.
 [functions."cleanup-shares"]
   schedule = "@daily"
 
@@ -35,16 +31,108 @@
   path = "/collections/*"
   function = "collection-og"
 
+# Canonical domain — stop duplicate crawling of the .netlify.app mirror
+[[redirects]]
+  from = "https://slideomatic.netlify.app/*"
+  to = "https://slideomatic.app/:splat"
+  status = 301
+  force = true
+
 [[redirects]]
   from = "/s/:slug"
   to = "/deck.html?share=:slug"
   status = 200
 
-# Internal docs ride along in the repo but aren't part of the site
+# Internal repo/source files & exploit probes must never be served on publish="."
 [[redirects]]
   from = "/docs/*"
   to = "/index.html"
   status = 404
+  force = true
+
+[[redirects]]
+  from = "/netlify/*"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/scripts/*"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/tests/*"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/*.md"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/netlify.toml"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/package.json"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/package-lock.json"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/sovereign-passport-2026.json"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/wp-admin/*"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/wp-login.php"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/xmlrpc.php"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/*.php"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.env*"
+  to = "/index.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.git/*"
+  to = "/index.html"
+  status = 404
+  force = true
 
 [[redirects]]
   from = "/design"
@@ -55,9 +143,11 @@
 [[headers]]
   for = "/*"
   [headers.values]
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
     X-Frame-Options = "SAMEORIGIN"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
 
 [[headers]]
   for = "/modules/vendor/*"
@@ -124,9 +214,8 @@
   [headers.values]
     X-Robots-Tag = "noindex, nofollow, noarchive"
 
-# The deploy stamp must never be cached, or `fleet-check --deployed` reads a
-# ghost and reports a stale site as current — the exact failure it detects.
 [[headers]]
   for = "/version.json"
   [headers.values]
     Cache-Control = "no-store, max-age=0"
+    X-Robots-Tag = "noindex, nofollow"

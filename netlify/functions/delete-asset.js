@@ -1,55 +1,77 @@
 import { connectLambda, getStore } from '@netlify/blobs';
 import {
   STORE_NAMES,
-  BASE_HEADERS
+  corsHeaders,
+  isAllowedOrigin
 } from './utils/common.js';
+
+const MAX_DELETE_IDS = 25;
+const MAX_BODY_BYTES = 16_384;
+const PROTECTED_SOURCES = new Set(['share-inline', 'share-relative']);
 
 export async function handler(event) {
   connectLambda(event);
+  const headers = corsHeaders(event.headers, 'POST,OPTIONS');
 
   try {
     if (event.httpMethod === 'OPTIONS') {
       return {
-        statusCode: 204,
-        headers: BASE_HEADERS,
+        statusCode: isAllowedOrigin(event.headers) ? 204 : 403,
+        headers,
       };
     }
 
     if (event.httpMethod !== 'POST') {
       return {
         statusCode: 405,
-        headers: BASE_HEADERS,
+        headers,
         body: JSON.stringify({ error: 'Method not allowed' }),
+      };
+    }
+
+    if (!isAllowedOrigin(event.headers)) {
+      return {
+        statusCode: 403,
+        headers,
+        body: JSON.stringify({ error: 'Not available from this origin' }),
       };
     }
 
     if (!event.body) {
       return {
         statusCode: 400,
-        headers: BASE_HEADERS,
+        headers,
         body: JSON.stringify({ error: 'Missing body' }),
+      };
+    }
+
+    if (Buffer.byteLength(event.body, 'utf8') > MAX_BODY_BYTES) {
+      return {
+        statusCode: 413,
+        headers,
+        body: JSON.stringify({ error: 'Payload too large' }),
       };
     }
 
     let payload;
     try {
       payload = JSON.parse(event.body);
-    } catch (error) {
+    } catch {
       return {
         statusCode: 400,
-        headers: BASE_HEADERS,
+        headers,
         body: JSON.stringify({ error: 'Invalid JSON payload' }),
       };
     }
 
     const ids = Array.isArray(payload.ids)
-      ? payload.ids.map((id) => String(id).trim()).filter(Boolean)
+      ? payload.ids.map((id) => String(id).trim()).filter(Boolean).slice(0, MAX_DELETE_IDS)
       : [];
 
     if (!ids.length) {
       return {
         statusCode: 400,
-        headers: BASE_HEADERS,
+        headers,
         body: JSON.stringify({ error: 'No asset ids provided' }),
       };
     }
@@ -60,13 +82,8 @@ export async function handler(event) {
 
     for (const id of ids) {
       try {
-        // Share-externalized assets are referenced by hosted share records —
-        // possibly several, via global dedup — and this endpoint has no auth,
-        // so honoring a delete here would let any recipient silently break
-        // other people's share links. Their lifecycle is expiry-based; only
-        // user-uploaded assets are deletable.
         const wrapper = await store.getMetadata(id);
-        if (wrapper?.metadata?.source === 'share-inline') {
+        if (PROTECTED_SOURCES.has(wrapper?.metadata?.source)) {
           skipped += 1;
           continue;
         }
@@ -79,14 +96,14 @@ export async function handler(event) {
 
     return {
       statusCode: 200,
-      headers: BASE_HEADERS,
+      headers,
       body: JSON.stringify({ deleted, skipped }),
     };
   } catch (error) {
     console.error('Asset delete failed', error);
     return {
       statusCode: 500,
-      headers: BASE_HEADERS,
+      headers,
       body: JSON.stringify({ error: 'Failed to delete assets' }),
     };
   }
