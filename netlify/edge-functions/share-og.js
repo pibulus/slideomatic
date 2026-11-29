@@ -153,7 +153,8 @@ export default async (request, context) => {
       status: 403,
       headers: {
         'content-type': 'text/plain; charset=utf-8',
-        'cache-control': 'public, max-age=3600',
+        'cache-control': 'private, no-store',
+        'vary': 'User-Agent',
         'x-robots-tag': 'noindex, nofollow',
       },
     });
