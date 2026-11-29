@@ -2,6 +2,8 @@
 
 **Version:** 1.0.1
 
+![Slide-o-Matic local-first neo-brutalist slide deck builder](screenshots/hero.png)
+
 Voice-powered slide deck builder with a neo-brutalist / pastel-punk aesthetic. Create presentations from the launcher, JSON, the edit drawer, voice, or the AI cheat console; save locally; share compressed links; export JSON/PDF; and install it as a small PWA.
 
 ---
