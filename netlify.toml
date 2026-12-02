@@ -43,6 +43,32 @@
   to = "/deck.html?share=:slug"
   status = 200
 
+# Backwards-compatible rewrites for built-in decks moved into /decks/
+[[redirects]]
+  from = "/slides.json"
+  to = "/decks/slides.json"
+  status = 200
+
+[[redirects]]
+  from = "/guide.json"
+  to = "/decks/guide.json"
+  status = 200
+
+[[redirects]]
+  from = "/demo-deck.json"
+  to = "/decks/demo-deck.json"
+  status = 200
+
+[[redirects]]
+  from = "/design-resources.json"
+  to = "/decks/design-resources.json"
+  status = 200
+
+[[redirects]]
+  from = "/sovereign-passport.json"
+  to = "/decks/sovereign-passport.json"
+  status = 200
+
 # Internal repo/source files & exploit probes must never be served on publish="."
 [[redirects]]
   from = "/docs/*"

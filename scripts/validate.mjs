@@ -20,7 +20,7 @@ const allowedTypes = new Set([
   '_schema'  // Documentation slide type (ignored during render)
 ]);
 
-const mandatoryFiles = ['slides.json', 'theme.json', 'catalog.json', 'robots.txt', 'sitemap.xml'];
+const mandatoryFiles = ['decks/slides.json', 'theme.json', 'robots.txt', 'sitemap.xml'];
 const indexableHtmlPages = [
   { file: 'index.html', canonical: 'https://slideomatic.app/' },
   { file: 'collections.html', canonical: 'https://slideomatic.app/collections' },
@@ -29,16 +29,18 @@ const indexableHtmlPages = [
 
 try {
   mandatoryFiles.forEach(assertFileExists);
-  validateSlides('slides.json');
-  validateOptional('guide.json', validateSlides);
+  validateSlides('decks/slides.json');
+  validateOptional('decks/guide.json', validateSlides);
+  validateOptional('decks/demo-deck.json', validateSlides);
+  validateOptional('decks/design-resources.json', validateSlides);
+  validateOptional('decks/sovereign-passport.json', validateSlides);
   validateTheme('theme.json');
-  validateCatalog('catalog.json');
   validateOptional('deck-collections.json', validateCollections);
   validateOptional('autolinks.json', validateAutolinks);
   validateTemplates();
   validateServiceWorker();
   validateSeoPortal();
-  console.log('✔ Validation passed for slides, themes, catalog, templates, service worker, and SEO portal.');
+  console.log('✔ Validation passed for slides, themes, templates, service worker, and SEO portal.');
 } catch (error) {
   console.error('✖ Validation failed:', error.message);
   process.exitCode = 1;
@@ -155,40 +157,6 @@ function validateTheme(relativePath) {
   if (!theme || typeof theme !== 'object' || Array.isArray(theme)) {
     throw new Error(`${relativePath} must export an object of CSS variables`);
   }
-}
-
-function validateCatalog(relativePath) {
-  const catalog = readJson(relativePath);
-  if (!Array.isArray(catalog) || !catalog.length) {
-    throw new Error(`${relativePath} must export a non-empty array`);
-  }
-
-  catalog.forEach((entry, index) => {
-    if (!entry || typeof entry !== 'object') {
-      throw new Error(`${relativePath}: deck ${index + 1} is not an object`);
-    }
-
-    if (!entry.title) {
-      throw new Error(`${relativePath}: deck ${index + 1} is missing a title`);
-    }
-
-    const slidesPath = entry.slides ?? 'slides.json';
-    validateSlidesFile(slidesPath);
-
-    if (entry.theme) {
-      validateThemeFile(entry.theme);
-    }
-  });
-}
-
-function validateSlidesFile(relativePath) {
-  assertFileExists(relativePath);
-  validateSlides(relativePath);
-}
-
-function validateThemeFile(relativePath) {
-  assertFileExists(relativePath);
-  validateTheme(relativePath);
 }
 
 function validateOptional(relativePath, validator) {

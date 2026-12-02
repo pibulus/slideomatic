@@ -90,7 +90,7 @@ export async function loadSlides() {
       if (Array.isArray(data)) {
         const result = materializeSharedDeck(data, { source: 'share:data' });
         showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Loaded shared deck',
+          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -106,7 +106,7 @@ export async function loadSlides() {
           meta: data.meta,
         });
         showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Loaded shared deck',
+          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -179,7 +179,7 @@ async function attemptSharedDeckLoad(shareId) {
           meta: record.meta,
         });
         showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Loaded shared deck',
+          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -319,15 +319,17 @@ function replaceUrlWithDeckId(deckId) {
 export function resolveSlidesPath() {
   const slidesParam = getParamHook('slides');
   if (!slidesParam) {
-    return '/slides.json';
+    return '/decks/slides.json';
   }
   if (/^(https?:)?\/\//.test(slidesParam) || slidesParam.startsWith('/')) {
     return slidesParam;
   }
-  if (/\.(json|sld|som|deck)$/i.test(slidesParam)) {
-    return `/${slidesParam.replace(/^\/+/, '')}`;
+  const clean = slidesParam.replace(/^\/+/, '');
+  const withExt = /\.(json|sld|som|deck)$/i.test(clean) ? clean : `${clean}.json`;
+  if (!withExt.includes('/')) {
+    return `/decks/${withExt}`;
   }
-  return `/${slidesParam.replace(/^\/+/, '')}.json`;
+  return `/${withExt}`;
 }
 
 function getDeckStorageKey() {
