@@ -159,6 +159,16 @@ function validateTheme(relativePath) {
   }
 }
 
+function validateSlidesFile(relativePath) {
+  assertFileExists(relativePath);
+  validateSlides(relativePath);
+}
+
+function validateThemeFile(relativePath) {
+  assertFileExists(relativePath);
+  validateTheme(relativePath);
+}
+
 function validateOptional(relativePath, validator) {
   try {
     assertFileExists(relativePath);
