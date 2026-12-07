@@ -11,8 +11,7 @@
           "alt": "Riso-style retro projector beaming a confetti of pastel slides"
         }
       }
-    ],
-    "font": "grotesk"
+    ]
   },
   {
     "type": "standard",
@@ -23,7 +22,6 @@
       "Everything saves locally in the browser. No accounts, no cloud lock-in, no fuss.",
       "Double-click any text right on a slide to rewrite it on the spot."
     ],
-    "font": "sans",
     "image": {
       "src": "images/voice-mic.webp",
       "alt": "Riso retro microphone singing slides into the air"
@@ -34,7 +32,6 @@
     "badge": "Three moves",
     "headline": "Three keys and the room is rolling",
     "body": "That's the whole learning curve. Press **?** anytime for the full list.",
-    "font": "sans",
     "pillars": [
       {
         "title": "E: Edit",
@@ -61,12 +58,10 @@
     "right": {
       "headline": "Zero layout math",
       "body": "No nudging text boxes by two pixels. Write the point; the slide handles the proportions, borders, and mobile layout."
-    },
-    "font": "sans"
+    }
   },
   {
     "badge": "Frames",
-    "font": "sans",
     "frames": [
       {
         "type": "standard",
@@ -132,8 +127,7 @@
         },
         "label": "Search stock photos"
       }
-    ],
-    "font": "sans"
+    ]
   },
   {
     "type": "standard",
@@ -144,7 +138,6 @@
       "Open **Deck (S)** to pick between Default, Vaporwave, Slack, and Gameboy — or save a custom palette.",
       "Press **R** to flip on the built-in SomaFM radio dock while building or presenting."
     ],
-    "font": "sans",
     "image": {
       "src": "images/theme-chameleon.webp",
       "alt": "Riso chameleon mid color-change on a paint swatch wheel"
@@ -154,8 +147,7 @@
     "type": "quote",
     "badge": "House rules",
     "quote": "“Bless the mess. Compress the chaos. Ship the thing.”",
-    "attribution": "House rules",
-    "font": "grotesk"
+    "attribution": "House rules"
   },
   {
     "type": "standard",
@@ -165,7 +157,6 @@
       "Press **E** (or double-click this headline) to edit right over this deck — every change auto-saves locally.",
       "Hit **+** in the editor header to insert any layout or draft a fresh slide from a single sentence.",
       "When finished, hit **Share** on the bottom bar for a link, or open **Deck (S)** to download JSON or export a PDF."
-    ],
-    "font": "sans"
+    ]
   }
 ]

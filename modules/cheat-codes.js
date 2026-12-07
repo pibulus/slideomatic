@@ -128,12 +128,12 @@ function isUntouchedBlankDeck() {
   return defaultHeadings.includes(heading);
 }
 
-// Normal entry point from Deck settings -> clean Draft Studio framing
-export function openCheatConsole() {
-  showConsole({ secretCode: null });
+// Normal entry point from Deck settings or Home "Speak a deck" -> clean Draft Studio framing
+export function openCheatConsole({ voiceFirst = false } = {}) {
+  showConsole({ secretCode: null, voiceFirst });
 }
 
-function showConsole({ secretCode = null } = {}) {
+function showConsole({ secretCode = null, voiceFirst = false } = {}) {
   if (!root || !promptInput) return;
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   root.removeAttribute('inert');
@@ -141,10 +141,16 @@ function showConsole({ secretCode = null } = {}) {
   root.setAttribute('aria-hidden', 'false');
   document.body.classList.add('cheat-console-open');
 
+  const titleEl = root.querySelector('#cheat-console-title');
   if (unlockedLabel) {
     unlockedLabel.textContent = secretCode
       ? `Cheat unlocked: ${secretCode.toUpperCase()}`
-      : 'Draft studio';
+      : voiceFirst
+        ? 'Voice to deck'
+        : 'Draft studio';
+  }
+  if (titleEl) {
+    titleEl.textContent = voiceFirst ? 'Speak a starter deck' : 'Draft a slide or deck';
   }
   if (footerEl) {
     footerEl.hidden = !secretCode;
@@ -153,10 +159,18 @@ function showConsole({ secretCode = null } = {}) {
     optionsWrap.hidden = !isUntouchedBlankDeck();
   }
   setStatus(
-    secretCode ? `Magic word "${secretCode.toUpperCase()}" unlocked. Describe an idea below.` : '',
+    secretCode
+      ? `Magic word "${secretCode.toUpperCase()}" unlocked. Describe an idea below.`
+      : voiceFirst
+        ? 'Tap the mic button to talk out an idea, or type a sentence below.'
+        : '',
     'info'
   );
-  promptInput.focus();
+  if (voiceFirst && dictateBtn && !dictateBtn.hidden) {
+    dictateBtn.focus();
+  } else {
+    promptInput.focus();
+  }
 }
 
 function hideConsole() {

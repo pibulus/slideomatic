@@ -98,7 +98,6 @@ function collectDecksToTest() {
   const decks = [
     { name: 'slides', query: 'slides=slides.json', file: 'decks/slides.json' },
     { name: 'guide', query: 'slides=guide.json', file: 'decks/guide.json' },
-    { name: 'sovereign-passport', query: 'slides=sovereign-passport.json', file: 'decks/sovereign-passport.json' },
     { name: 'demo-deck', query: 'slides=demo-deck.json', file: 'decks/demo-deck.json' },
     { name: 'design-resources', query: 'slides=design-resources.json', file: 'decks/design-resources.json' },
   ];

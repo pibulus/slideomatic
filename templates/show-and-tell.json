@@ -3,7 +3,7 @@
     "type": "title",
     "eyebrow": "Show & tell",
     "title": "The thing I made",
-    "subtitle": "Swap the illustration below with your own hero shot, or click 🔍 in the Images panel to search for one.",
+    "subtitle": "Swap the illustration below with a hero shot, or open Images in the drawer to search stock photos.",
     "media": [
       {
         "image": {
@@ -17,7 +17,7 @@
     "type": "gallery",
     "badge": "How it came together",
     "headline": "The process, in three shots",
-    "body": "Drop your own photos onto the empty slots below, click a box to browse your files, or hit 🔍 on any slot to search stock photos. Messy work-in-progress shots are the best ones.",
+    "body": "Drop photos onto the empty slots below, click a box to browse files, or open stock search on any slot. Messy work-in-progress shots are the best ones.",
     "items": [
       {
         "image": {
@@ -46,7 +46,7 @@
     "headline": "The money shot",
     "body": [
       "Drop your best photo here—the one that makes someone go \"oh, nice.\"",
-      "Want it full-screen? Open Slide Type in the drawer and switch this slide to Image."
+      "Want it full-screen? Open Layout in the drawer and switch this slide to Image."
     ],
     "image": {
       "alt": "The finished thing",

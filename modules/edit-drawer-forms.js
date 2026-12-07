@@ -164,9 +164,10 @@ export function buildFrameBar(slide, activeFrameIndex = 0) {
     return `
       <div class="frame-bar frame-bar--single">
         <div class="frame-bar__intro">
-          <span class="frame-bar__label">${iconSvg('layers', { size: 14 })} Frames</span>
-          <span class="frame-bar__meta">Single frame</span>
+          <span class="frame-bar__label">${iconSvg('layers', { size: 15 })} Vertical Frames</span>
+          <span class="frame-bar__meta">1 frame</span>
         </div>
+        <p class="frame-bar__explainer">Stack beats vertically inside this slide — press ↓ or scroll to reveal steps without leaving the topic.</p>
         <div class="frame-bar__actions">
           <button type="button" class="frame-bar__btn frame-bar__btn--primary" data-frame-action="duplicate" title="Clone this slide into Frame 2 for a progressive reveal">
             ${iconSvg('plus', { size: 13 })} Next step
@@ -198,7 +199,7 @@ export function buildFrameBar(slide, activeFrameIndex = 0) {
   return `
     <div class="frame-bar frame-bar--multi">
       <div class="frame-bar__top">
-        <span class="frame-bar__label">${iconSvg('layers', { size: 14 })} Frame ${clamped + 1} of ${count}</span>
+        <span class="frame-bar__label">${iconSvg('layers', { size: 15 })} Vertical Frame ${clamped + 1} of ${count}</span>
         <div class="frame-bar__order">
           <button type="button" class="frame-bar__icon-btn" data-frame-action="move-up" ${clamped <= 0 ? 'disabled' : ''} title="Move frame earlier" aria-label="Move frame earlier">
             ${iconSvg('arrowUp', { size: 13 })}
@@ -211,6 +212,7 @@ export function buildFrameBar(slide, activeFrameIndex = 0) {
           </button>
         </div>
       </div>
+      <p class="frame-bar__explainer">Press ↑/↓ to jump frames, or Space to step through every beat in order.</p>
       <div class="frame-bar__pills" role="group" aria-label="Slide frames">
         ${pills}
       </div>
@@ -759,11 +761,11 @@ export function buildThemeControlsHtml() {
         </div>
       </div>
       <div class="edit-drawer__row-pair">
-        <button type="button" class="deck-panel__btn" id="theme-random-btn-inline" title="Shuffle colours within this style (T)">
-          Shuffle
+        <button type="button" class="deck-panel__btn deck-panel__btn--accent" id="theme-random-btn-inline" title="Shuffle colours within this style (T)">
+          Shuffle (T)
         </button>
         <button type="button" class="deck-panel__btn" id="theme-save-btn-inline" title="Save current look locally">
-          Save Theme
+          Save
         </button>
       </div>
     </div>

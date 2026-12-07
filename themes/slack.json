@@ -18,6 +18,7 @@
   "gutter": "clamp(32px, 5vw, 72px)",
   "radius": "0px",
   "font-sans": "\"Impact\", \"Arial Black\", sans-serif",
+  "font-display": "\"Impact\", \"Arial Black\", sans-serif",
   "font-mono": "\"Courier New\", \"Courier\", monospace",
   "shadow-sm": "6px 6px 0 rgba(30, 23, 20, 0.9)",
   "shadow-md": "12px 12px 0 rgba(30, 23, 20, 0.9)",

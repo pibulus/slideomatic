@@ -82,7 +82,6 @@ const SHELL_ASSETS = [
   '/decks/slides.json',
   '/decks/demo-deck.json',
   '/decks/design-resources.json',
-  '/decks/sovereign-passport.json',
   '/theme.json',
   '/themes/vaporwave.json',
   '/themes/slack.json',

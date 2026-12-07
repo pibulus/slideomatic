@@ -239,6 +239,28 @@ function applyTheme(themeData) {
     if (value == null) return;
     root.style.setProperty(`--${token}`, value);
   });
+
+  // Ensure display headings follow theme font when theme does not specify font-display
+  if (normalized['font-display']) {
+    root.style.setProperty('--font-display', normalized['font-display']);
+  } else {
+    root.style.removeProperty('--font-display');
+  }
+
+  // When a non-default theme sets a distinctive font-sans (e.g. Game Boy pixel,
+  // Vaporwave mono, Slack Impact), override boilerplate slide-level presets like
+  // "grotesk" / "serif" so switching themes actually switches slide typography.
+  const defaultSans = REQUIRED_THEME_TOKENS['font-sans'].toLowerCase();
+  const activeSans = String(normalized['font-sans'] || '').trim();
+  const usesCustomThemeFont = Boolean(activeSans) && activeSans.toLowerCase() !== defaultSans;
+  if (usesCustomThemeFont) {
+    root.style.setProperty('--theme-font-override', activeSans);
+    root.dataset.themeFontLock = 'active';
+  } else {
+    root.style.removeProperty('--theme-font-override');
+    delete root.dataset.themeFontLock;
+  }
+
   const derivedColorTokens = [
     'color-accent',
     'color-surface',
@@ -251,6 +273,20 @@ function applyTheme(themeData) {
       root.style.setProperty(`--${token}-rgb`, `${rgb.r}, ${rgb.g}, ${rgb.b}`);
     }
   });
+
+  // Derive contrast-safe drawer accents from the active deck theme so drawer
+  // headers, active tabs, and primary buttons feel native to the active deck
+  // without ever sacrificing legibility on dark or neon themes.
+  const accentSource = normalized['badge-bg'] || normalized['color-accent'] || '#feca57';
+  const surfaceSource = normalized['color-surface'] || accentSource;
+  const drawerAccentInk = getAccessibleTextColor(accentSource);
+  root.style.setProperty('--drawer-accent', accentSource);
+  root.style.setProperty('--drawer-accent-ink', drawerAccentInk);
+  root.style.setProperty('--drawer-surface', surfaceSource);
+  root.style.setProperty('--drawer-surface-ink', getAccessibleTextColor(surfaceSource));
+  root.style.setProperty('--drawer-header-tint', `color-mix(in srgb, ${surfaceSource} 22%, #fbf1e4)`);
+  root.style.setProperty('--drawer-section-tint', `color-mix(in srgb, ${accentSource} 20%, #fbf1e4)`);
+
   currentTheme = normalized;
   return normalized;
 }

@@ -143,6 +143,10 @@ export function initDeckPanel(context = {}) {
     });
   }
 
+  document.getElementById('deck-duplicate-btn')?.addEventListener('click', () => {
+    context.duplicateDeck?.();
+  });
+
   document.getElementById('deck-download-btn')?.addEventListener('click', () => {
     context.downloadDeck?.();
   });
@@ -153,10 +157,6 @@ export function initDeckPanel(context = {}) {
 
   document.getElementById('deck-upload-btn')?.addEventListener('click', () => {
     context.triggerDeckUpload?.();
-  });
-
-  document.getElementById('deck-shuffle-btn')?.addEventListener('click', () => {
-    context.randomizeTheme?.();
   });
 
   document.getElementById('deck-studio-console-btn')?.addEventListener('click', () => {
@@ -186,6 +186,6 @@ export function refreshAiStatus(context = {}) {
     hasKey = false;
   }
   status.textContent = hasKey
-    ? 'Personal Gemini key connected. Draft a slide or whole starter deck from a single prompt.'
-    : 'Ready to draft a slide or starter deck from a sentence. Add a personal Gemini key for unlimited runs.';
+    ? 'Personal key connected. Speak or type to draft slides or a starter deck.'
+    : 'Speak or type an idea to draft a slide or starter deck.';
 }

@@ -2,7 +2,7 @@
   {
     "type": "title",
     "title": "Free Design Resources",
-    "subtitle": "Tools, cheat codes, and hidden gems!",
+    "subtitle": "Free tools, type foundries, color pickers, and practical cheat codes.",
     "media": [
       {
         "image": {
@@ -56,7 +56,7 @@
   {
     "type": "standard",
     "badge": "Free Mac Apps",
-    "headline": "🖥️ Free Mac Apps",
+    "headline": "Free Mac Apps",
     "body": [
       "Menu bar helpers that save hours"
     ],
@@ -84,7 +84,7 @@
   {
     "type": "standard",
     "badge": "Editors & Compression",
-    "headline": "🖼️ Editors & Compression",
+    "headline": "Editors & Compression",
     "body": [
       "Edit anything, shrink everything"
     ],
@@ -103,7 +103,7 @@
     "body": [
       "**[Photopea](https://photopea.com)** - Browser-based Photoshop clone, handles PSDs perfectly",
       "**[GIMP](https://gimp.org)** - Open-source Photoshop alternative, powerful but has a learning curve",
-      "**[Pixlr](https://pixlr.com)** - Browser-based with AI tools for quick edits",
+      "**[Pixlr](https://pixlr.com)** - Browser-based editor for quick retouches and layers",
       "**[Inkscape](https://inkscape.org)** - Powerful open-source vector editor, Illustrator-level features"
     ]
   },
@@ -121,7 +121,7 @@
   {
     "type": "standard",
     "badge": "Colors",
-    "headline": "🎨 Color Palettes",
+    "headline": "Color Palettes",
     "body": [
       "Never stare at a blank canvas again"
     ],
@@ -147,7 +147,7 @@
   {
     "type": "standard",
     "badge": "Typography",
-    "headline": "✍️ Typography & Fonts",
+    "headline": "Typography & Fonts",
     "body": [
       "Words that look good"
     ],
@@ -175,7 +175,7 @@
   {
     "type": "standard",
     "badge": "Photos & Textures",
-    "headline": "📸 Stock Images & Photos",
+    "headline": "Stock Images & Photos",
     "body": [
       "No more cheesy stock photos"
     ],
@@ -214,7 +214,7 @@
   {
     "type": "standard",
     "badge": "Mockups",
-    "headline": "📱 Mockups & Presentation",
+    "headline": "Mockups & Presentation",
     "body": [
       "Make your work look professional instantly"
     ],
@@ -240,7 +240,7 @@
   {
     "type": "standard",
     "badge": "Utility Tools",
-    "headline": "🔨 Utility Tools",
+    "headline": "Utility Tools",
     "body": [
       "Swiss army knives for designers"
     ],
@@ -310,7 +310,7 @@
   {
     "type": "standard",
     "badge": "Cheat Codes",
-    "headline": "💡 Design Cheat Codes",
+    "headline": "Design Cheat Codes",
     "body": [
       "Shortcuts the pros use"
     ],
@@ -502,7 +502,7 @@
   {
     "type": "standard",
     "badge": "Principles",
-    "headline": "📐 Design Principles",
+    "headline": "Design Principles",
     "body": [
       "Laws and patterns that matter"
     ],
@@ -561,7 +561,7 @@
   {
     "type": "standard",
     "badge": "Quotes",
-    "headline": "💬 Permission to Steal",
+    "headline": "Permission to Steal",
     "body": [
       "Quotes from freaks, philosophers, and weirdos"
     ],
@@ -609,7 +609,7 @@
   {
     "type": "standard",
     "badge": "Inspiration",
-    "headline": "🌟 Design Inspiration",
+    "headline": "Design Inspiration",
     "body": [
       "Places to find good taste"
     ],
@@ -658,7 +658,7 @@
   {
     "type": "standard",
     "badge": "Learn More",
-    "headline": "🎓 Learn More",
+    "headline": "Learn More",
     "body": [
       "Deep dives worth your time"
     ],

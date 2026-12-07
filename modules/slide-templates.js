@@ -7,15 +7,13 @@ export function getSlideTemplate(type) {
       eyebrow: 'New Section',
       title: 'Title Goes Here',
       subtitle: 'Optional subtitle copy',
-      media: [],
-      font: 'grotesk'
+      media: []
     },
     standard: {
       type: 'standard',
       badge: 'Slide',
       headline: 'Headline Goes Here',
-      body: ['First talking point', 'Second talking point'],
-      font: 'sans'
+      body: ['First talking point', 'Second talking point']
     },
     scroll: {
       type: 'scroll',
@@ -34,8 +32,7 @@ export function getSlideTemplate(type) {
     quote: {
       type: 'quote',
       quote: '"Add a memorable quote here."',
-      attribution: 'Attribution Name',
-      font: 'sans'
+      attribution: 'Attribution Name'
     },
     split: {
       type: 'split',
@@ -46,8 +43,7 @@ export function getSlideTemplate(type) {
       right: {
         headline: 'Right Column',
         body: ['Right column bullet']
-      },
-      font: 'sans'
+      }
     },
     grid: {
       type: 'grid',
@@ -62,8 +58,7 @@ export function getSlideTemplate(type) {
           image: { src: '', alt: 'Image description' },
           label: 'Item label'
         }
-      ],
-      font: 'sans'
+      ]
     },
     pillars: {
       type: 'pillars',
@@ -78,8 +73,7 @@ export function getSlideTemplate(type) {
           title: 'Pillar Two',
           copy: ['Supporting detail for pillar two']
         }
-      ],
-      font: 'sans'
+      ]
     },
     gallery: {
       type: 'gallery',
@@ -96,16 +90,14 @@ export function getSlideTemplate(type) {
           label: 'Item label',
           copy: 'Optional supporting copy.'
         }
-      ],
-      font: 'sans'
+      ]
     },
     image: {
       type: 'image',
       badge: 'Slide',
       headline: 'Image Slide Headline',
       image: { src: '', alt: 'Describe the image' },
-      caption: 'Optional caption text.',
-      font: 'sans'
+      caption: 'Optional caption text.'
     },
     typeface: {
       type: 'typeface',
@@ -122,16 +114,14 @@ export function getSlideTemplate(type) {
           sample: 'Use this space to demonstrate body copy.'
         }
       ],
-      body: ['Describe how these typefaces support the system.'],
-      font: 'sans'
+      body: ['Describe how these typefaces support the system.']
     },
     graph: {
       type: 'graph',
       badge: 'Chart',
       headline: 'Visual Data Plate',
       description: 'Describe the chart or comparison to illustrate.',
-      image: { src: '', alt: 'Editorial data visualization' },
-      font: 'sans'
+      image: { src: '', alt: 'Editorial data visualization' }
     }
   };
 

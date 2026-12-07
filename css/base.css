@@ -74,7 +74,12 @@ img, video {
   display: block;
 }
 
-/* Scrollbar Styling */
+/* Custom House Scrollbars — Warm Soft Neo Toybrut */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--warm-black-rgb, 30, 23, 20), 0.44) transparent;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -85,11 +90,14 @@ img, video {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-muted);
-  border-radius: 5px;
-  border: 2px solid var(--color-bg);
+  background: rgba(var(--warm-black-rgb, 30, 23, 20), 0.42);
+  border-radius: 999px;
+  border: 2.5px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-ink);
+  background: rgba(var(--warm-black-rgb, 30, 23, 20), 0.78);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }

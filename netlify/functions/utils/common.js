@@ -10,6 +10,23 @@ export const STORE_NAMES = {
   SHARES: 'shared-decks',
 };
 
+/**
+ * Perform a strongly consistent read on Netlify Blobs so freshly-created shares
+ * and assets are immediately readable without hitting stale eventual-consistency
+ * edge caches. Falls back to the store's default consistency only when the
+ * runtime does not expose an uncached edge URL (BlobsConsistencyError).
+ */
+export async function readBlobStrong(store, method, key, options = {}) {
+  try {
+    return await store[method](key, { ...options, consistency: 'strong' });
+  } catch (error) {
+    if (error?.name === 'BlobsConsistencyError') {
+      return await store[method](key, options);
+    }
+    throw error;
+  }
+}
+
 export const LIMITS = {
   MAX_DECK_BYTES: 500 * 1024,        // 500KB - JSON should be small
   MAX_ASSET_BYTES: 500 * 1024,       // 500KB - matches client compression

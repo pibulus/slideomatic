@@ -213,10 +213,21 @@ async function fetchSharedRecord(shareId, password) {
     headers['X-Share-Passphrase'] = password;
   }
 
-  const response = await fetch(`/.netlify/functions/share?${params.toString()}`, {
+  const endpoint = `/.netlify/functions/share?${params.toString()}`;
+  let response = await fetch(endpoint, {
     cache: 'no-store',
     headers,
   });
+
+  // One quick retry if a brand-new share hits a transient edge miss
+  if (response.status === 404 || response.status === 502 || response.status === 503) {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    response = await fetch(endpoint, {
+      cache: 'no-store',
+      headers,
+    });
+  }
+
   let payload = null;
   try {
     payload = await response.json();

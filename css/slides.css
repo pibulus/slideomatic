@@ -55,6 +55,7 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
+  font-family: var(--font-sans);
   font-weight: var(--weight-body);
 }
 
@@ -425,17 +426,19 @@
   flex: 0 0 auto;
   margin: 0;
   z-index: 2;
-  cursor: pointer;
+  cursor: default;
+  user-select: text;
 }
 
-.slide > .badge:focus-visible {
-  outline: 3px solid var(--color-surface);
-  outline-offset: 4px;
-}
-
-.slide > .badge:hover {
-  transform: translate(-2px, -2px);
-  box-shadow: var(--shadow-md);
+/* Title-slide eyebrow stays tucked directly above the headline as an editorial
+   kicker instead of floating detached in the top-left corner like a nav button. */
+.title__eyebrow {
+  margin-bottom: -6px;
+  cursor: default;
+  box-shadow: none;
+  border-width: 2.5px;
+  padding: 6px 13px;
+  font-size: 0.82rem;
 }
 
 .slide--title .slide__content {
@@ -778,7 +781,7 @@
 .slide h1,
 .slide h2,
 .slide h3 {
-  font-family: var(--font-mono);
+  font-family: var(--font-display, var(--font-mono));
   text-transform: uppercase;
   letter-spacing: 0.05em;
   margin: 0;

@@ -63,7 +63,7 @@
       crossorigin
     />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Mono:wght@400;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Press+Start+2P&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Merriweather:wght@400;700&family=Space+Mono:wght@400;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Press+Start+2P&display=swap"
       rel="stylesheet"
     />
   </head>
@@ -147,23 +147,23 @@
           </section>
 
           <section class="deck-panel__group">
-            <h3 class="deck-panel__title">Share &amp; Export</h3>
+            <h3 class="deck-panel__title">Share &amp; Files</h3>
             <div class="deck-panel__actions">
-              <button type="button" class="deck-panel__btn" id="share-deck-btn">Share link</button>
-              <button type="button" class="deck-panel__btn" id="deck-download-btn">Download JSON</button>
-              <button type="button" class="deck-panel__btn" id="deck-pdf-btn">Download PDF</button>
-              <button type="button" class="deck-panel__btn" id="deck-upload-btn">Load a deck</button>
-              <button type="button" class="deck-panel__btn" id="deck-shuffle-btn">Shuffle theme (T)</button>
+              <button type="button" class="deck-panel__btn deck-panel__btn--accent" id="share-deck-btn">Share</button>
+              <button type="button" class="deck-panel__btn" id="deck-duplicate-btn">Duplicate</button>
+              <button type="button" class="deck-panel__btn" id="deck-download-btn">Export JSON</button>
+              <button type="button" class="deck-panel__btn" id="deck-pdf-btn">Export PDF</button>
+              <button type="button" class="deck-panel__btn" id="deck-upload-btn">Import</button>
               <button type="button" class="deck-panel__btn" id="help-btn">Shortcuts (?)</button>
             </div>
           </section>
 
           <section class="deck-panel__group">
             <h3 class="deck-panel__title">Draft Studio</h3>
-            <p class="deck-panel__hint" id="deck-ai-status">Draft a slide or starter deck from a sentence, or connect a personal key for unlimited runs.</p>
+            <p class="deck-panel__hint" id="deck-ai-status">Speak or type an idea to draft a slide or starter deck.</p>
             <div class="deck-panel__actions">
-              <button type="button" class="deck-panel__btn" id="deck-studio-console-btn">Draft slide or deck</button>
-              <button type="button" class="deck-panel__btn" id="deck-ai-key-btn">Gemini key</button>
+              <button type="button" class="deck-panel__btn deck-panel__btn--accent" id="deck-studio-console-btn">Speak or draft</button>
+              <button type="button" class="deck-panel__btn" id="deck-ai-key-btn">Personal key</button>
             </div>
           </section>
 
@@ -359,16 +359,13 @@
         <div class="share-modal__backdrop modal-backdrop"></div>
         <div class="share-modal__dialog modal-content" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
           <div class="share-modal__header">
-            <h2 id="share-modal-title">Share this deck</h2>
+            <h2 id="share-modal-title">Share</h2>
             <button class="share-modal__close chrome-close" aria-label="Close share dialog" id="share-modal-close">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
           <div class="share-modal__body">
-            <p class="share-modal__intro">Create a link containing slides and theme. Anyone opening it receives their own local working copy.</p>
-
             <div class="share-modal__section">
-              <label for="share-url-input" class="share-modal__label">Share link</label>
               <div class="share-modal__input-group">
                 <input
                   type="text"
@@ -376,7 +373,8 @@
                   class="share-modal__input"
                   readonly
                   value=""
-                  placeholder="Click Generate link below"
+                  aria-label="Share link"
+                  placeholder="Building link…"
                 />
                 <button type="button" class="share-modal__copy-btn" id="share-copy-btn" title="Copy link to clipboard" aria-label="Copy share link" disabled>
                   Copy
@@ -388,8 +386,10 @@
               <p class="share-modal__hint" id="share-details" hidden></p>
             </div>
 
+            <div class="share-modal__status" id="share-status" role="status" aria-live="polite"></div>
+
             <details class="share-modal__options" id="share-options-details">
-              <summary class="share-modal__options-summary">Link options <span class="share-modal__label-hint">passphrase lock or custom slug</span></summary>
+              <summary class="share-modal__options-summary">Options &amp; backup <span class="share-modal__label-hint">passphrase, custom slug, JSON</span></summary>
               <div class="share-modal__options-grid">
                 <div class="share-modal__field" id="share-slug-field">
                   <label for="share-slug-input" class="share-modal__label">
@@ -417,15 +417,12 @@
                     placeholder="Leave blank for open access"
                   />
                 </div>
+                <div class="share-modal__section share-modal__actions">
+                  <button type="button" class="button button--primary" id="share-generate-btn">Apply &amp; refresh</button>
+                  <button type="button" class="button button--secondary" id="share-export-json-btn">Export JSON</button>
+                </div>
               </div>
             </details>
-
-            <div class="share-modal__section share-modal__actions">
-              <button type="button" class="button button--primary" id="share-generate-btn">Generate link</button>
-              <button type="button" class="button button--secondary" id="share-export-json-btn">Download JSON backup</button>
-            </div>
-
-            <div class="share-modal__status" id="share-status" role="status" aria-live="polite"></div>
           </div>
         </div>
       </div>
@@ -461,6 +458,7 @@
         <div class="hud__nav">
           <a class="hud__nav-btn hud__home-btn" id="hud-home-btn" href="/index.html" aria-label="Back to all decks" title="All decks">
             <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg>
+            <span class="hud__home-label">Decks</span>
           </a>
           <button class="hud__nav-btn hud__nav-btn--prev" id="hud-prev-btn" aria-label="Previous slide" title="Previous slide (←)">
             <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>

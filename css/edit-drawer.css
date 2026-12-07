@@ -22,8 +22,8 @@
   width: min(480px, 92vw);
   height: 100vh;
   height: 100dvh;
-  background-color: var(--ui-panel, #fbf1e4);
-  background: linear-gradient(180deg, #fffdf9 0%, #fbf1e4 100%);
+  background-color: var(--ui-surface, #fffef7);
+  background: linear-gradient(180deg, var(--ui-surface, #fffef7) 0%, #fbf3e6 100%);
   border-left: 3px solid var(--ui-ink, #1e1714);
   box-shadow:
     -16px 0 40px rgba(var(--warm-black-rgb), 0.2),
@@ -51,15 +51,16 @@
 }
 
 .edit-drawer__header {
-  padding: 14px 18px;
+  padding: 13px 16px;
   border-bottom: 2px solid var(--ui-ink, #1e1714);
-  background: var(--ui-control-bg, #f1e6d6);
+  background: var(--drawer-header-tint, #fbf1e4);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
   position: relative;
+  transition: background-color 200ms ease;
 }
 
 .edit-drawer__header-actions {
@@ -114,8 +115,8 @@
 }
 
 #edit-nav-add {
-  background: var(--ui-accent, #feca57);
-  color: var(--ui-ink, #1e1714);
+  background: var(--drawer-accent, #feca57);
+  color: var(--drawer-accent-ink, #1e1714);
 }
 
 #edit-nav-add:hover {
@@ -131,7 +132,7 @@
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 18px;
+  padding: 16px;
   background: var(--ui-panel, #fbf1e4);
 }
 
@@ -147,13 +148,13 @@
 
 .frame-bar {
   border: 2px solid var(--ui-ink, #1e1714);
-  border-radius: 14px;
+  border-radius: 15px;
   background: var(--ui-surface, #fffef7);
-  padding: 12px 14px;
+  padding: 13px 14px;
   box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.12);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .frame-bar__intro,
@@ -168,17 +169,28 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--ui-font-mono);
-  font-size: 0.78rem;
+  font-family: var(--ui-font-sans);
+  font-size: 0.92rem;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: -0.01em;
   color: var(--ui-ink, #1e1714);
 }
 
 .frame-bar__meta {
   font-family: var(--ui-font-mono);
   font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--drawer-section-tint, #fbf1e4);
+  color: var(--ui-ink, #1e1714);
+}
+
+.frame-bar__explainer {
+  margin: 0;
+  font-family: var(--ui-font-body, "Inter", sans-serif);
+  font-size: 0.82rem;
+  line-height: 1.42;
   color: var(--ui-muted, #57524e);
 }
 
@@ -258,22 +270,23 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1.5px solid var(--ui-ink, #1e1714);
-  background: var(--ui-control-bg, #f1e6d6);
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  background: var(--ui-panel, #fbf1e4);
   color: var(--ui-ink, #1e1714);
-  font-family: var(--ui-font-mono);
-  font-size: 0.74rem;
+  font-family: var(--ui-font-sans);
+  font-size: 0.84rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: -0.01em;
   cursor: pointer;
-  transition: background 120ms ease, transform 100ms ease, box-shadow 120ms ease;
+  box-shadow: 2px 2px 0 rgba(var(--warm-black-rgb), 0.14);
+  transition: background 120ms ease, transform 110ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 120ms ease;
 }
 
 .frame-bar__btn--primary {
-  background: var(--ui-accent, #feca57);
+  background: var(--drawer-accent, #feca57);
+  color: var(--drawer-accent-ink, #1e1714);
 }
 
 .frame-bar__btn:hover {
@@ -421,11 +434,10 @@
 }
 
 .edit-drawer__field-label {
-  font-family: var(--ui-font-mono);
-  font-size: 0.7rem;
+  font-family: var(--ui-font-sans);
+  font-size: 0.78rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.01em;
   color: var(--ui-muted, #57524e);
 }
 
@@ -633,23 +645,22 @@
 
 .edit-drawer__button {
   appearance: none;
-  background: var(--ui-control-bg, #f1e6d6);
+  background: var(--ui-panel, #fbf1e4);
   border: 2px solid var(--ui-ink, #1e1714);
   color: var(--ui-ink, #1e1714);
-  padding: 11px 14px;
-  font-family: var(--ui-font-mono);
-  font-size: 0.8rem;
+  padding: 10px 14px;
+  font-family: var(--ui-font-sans);
+  font-size: 0.86rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  border-radius: 10px;
+  letter-spacing: -0.01em;
+  border-radius: 11px;
   cursor: pointer;
   width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  transition: transform 110ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  transition: transform 110ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 120ms ease, background-color 120ms ease;
   box-shadow: 2px 2px 0 rgba(var(--warm-black-rgb), 0.16);
 }
 
@@ -677,29 +688,29 @@
 }
 
 .edit-drawer__button--primary {
+  background: var(--drawer-accent, #feca57);
+  color: var(--drawer-accent-ink, #1e1714);
+}
+
+.edit-drawer__button--primary:hover:not(:disabled) {
   background: var(--ui-ink, #1e1714);
   color: var(--ui-surface, #fffef7);
 }
 
-.edit-drawer__button--primary:hover:not(:disabled) {
-  background: #2f2521;
-  color: var(--ui-surface, #fffef7);
-}
-
 .edit-drawer__button--delete {
-  background: var(--ui-control-bg, #f1e6d6);
+  background: var(--ui-panel, #fbf1e4);
   color: var(--ui-ink, #1e1714);
 }
 
 .edit-drawer__button--delete:hover:not(:disabled) {
-  background: #fee2e2;
-  border-color: #991b1b;
-  color: #7f1d1d;
+  background: #fde5e0;
+  border-color: #c84336;
+  color: #b43528;
 }
 
 .edit-drawer__button--delete.is-armed {
-  background: var(--ui-accent, #feca57);
-  color: var(--ui-ink, #1e1714);
+  background: var(--drawer-accent, #feca57);
+  color: var(--drawer-accent-ink, #1e1714);
   border-color: var(--ui-ink, #1e1714);
 }
 

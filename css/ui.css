@@ -320,6 +320,21 @@
   outline-offset: 2px;
 }
 
+.hud__home-btn {
+  width: auto;
+  padding: 0 11px;
+  gap: 5px;
+  font-family: var(--ui-font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.hud__home-label {
+  display: inline;
+}
+
 .hud[data-hidden="true"] {
   opacity: 0;
   pointer-events: none;
@@ -592,6 +607,10 @@ body.is-drawer-open .voice-fab {
     min-height: 36px;
     padding: 0;
     position: relative;
+  }
+
+  .hud__home-label {
+    display: none;
   }
 
   .hud__action::after,

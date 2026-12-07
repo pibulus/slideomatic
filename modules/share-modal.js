@@ -57,10 +57,7 @@ export function initShareModal() {
 
   const handleOptionInput = () => {
     if (urlInput && urlInput.value) {
-      urlInput.value = '';
-      if (copyBtn) copyBtn.disabled = true;
-      if (nativeBtn) nativeBtn.disabled = true;
-      showShareStatus('Options changed — click Generate link to apply.', 'loading');
+      showShareStatus('Options edited — click Apply & refresh to update the link.', 'loading');
     }
   };
   slugInput?.addEventListener('input', handleOptionInput);
@@ -72,6 +69,13 @@ export function initShareModal() {
   });
 
   copyBtn?.addEventListener('click', async () => {
+    await copyShareUrl();
+  });
+
+  urlInput?.addEventListener('click', async () => {
+    if (!urlInput.value) return;
+    urlInput.select();
+    urlInput.setSelectionRange(0, urlInput.value.length);
     await copyShareUrl();
   });
 
@@ -158,18 +162,20 @@ export function initShareModal() {
 
     syncPassportSlugHint();
 
-    // Reuse cached link if deck & options haven't changed; otherwise wait for
-    // explicit user click so passphrase/options can be configured BEFORE uploading.
+    // Reuse cached link if deck & options haven't changed; otherwise generate
+    // immediately so tapping Share gives an instant, copied link in one move.
     const currentSig = computeDeckSignature();
     if (lastShareResult && lastShareSignature === currentSig) {
       if (urlInput) urlInput.value = lastShareResult.url;
       if (copyBtn) copyBtn.disabled = false;
       if (nativeBtn) nativeBtn.disabled = false;
-      if (generateBtn) generateBtn.textContent = 'Regenerate link';
+      if (generateBtn) generateBtn.textContent = 'Apply & refresh';
       updateShareDetails(lastShareResult);
       hideShareStatus();
+      copyShareUrl({ silentFailure: true });
     } else {
       resetShareModalState();
+      generateLink({ autoCopy: true });
     }
 
     focusFirstElement(shareModal);
@@ -209,10 +215,10 @@ export function initShareModal() {
     hideShareStatus();
     if (copyBtn) copyBtn.disabled = true;
     if (nativeBtn) nativeBtn.disabled = true;
-    if (generateBtn) generateBtn.textContent = 'Generate link';
+    if (generateBtn) generateBtn.textContent = 'Apply & refresh';
   }
 
-  async function generateLink() {
+  async function generateLink({ autoCopy = false } = {}) {
     if (generateBtn?.getAttribute('data-loading') === 'true') return;
     generateBtn?.setAttribute('data-loading', 'true');
     showShareStatus('Creating share link…', 'loading');
@@ -225,12 +231,19 @@ export function initShareModal() {
       updateShareDetails(result);
       if (copyBtn) copyBtn.disabled = false;
       if (nativeBtn) nativeBtn.disabled = false;
-      if (generateBtn) generateBtn.textContent = 'Regenerate link';
-      showShareStatus(
-        result.mode === 'server' ? 'Short share link ready' : 'URL share link ready',
-        'success',
-        3000
-      );
+      if (generateBtn) generateBtn.textContent = 'Apply & refresh';
+      if (autoCopy) {
+        const copied = await copyShareUrl({ silentFailure: true });
+        if (!copied) {
+          showShareStatus('Link ready — click Copy.', 'success', 2600);
+        }
+      } else {
+        showShareStatus(
+          result.mode === 'server' ? 'Fresh link ready' : 'URL link ready',
+          'success',
+          2600
+        );
+      }
     } catch (error) {
       if (!shareModal.classList.contains('is-open')) return;
       console.error('Share failed:', error);
@@ -240,29 +253,39 @@ export function initShareModal() {
     }
   }
 
-  async function copyShareUrl() {
-    if (!urlInput?.value) return;
+  async function copyShareUrl({ silentFailure = false } = {}) {
+    if (!urlInput?.value) return false;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(urlInput.value);
-        showShareStatus('Link copied to clipboard', 'success', 2000);
-        return;
+        showShareStatus('Copied to clipboard', 'success', 2200);
+        if (copyBtn) {
+          const prev = copyBtn.textContent;
+          copyBtn.textContent = 'Copied!';
+          window.setTimeout(() => {
+            if (copyBtn.textContent === 'Copied!') copyBtn.textContent = prev || 'Copy';
+          }, 1600);
+        }
+        return true;
       }
     } catch {
       // Fall through to legacy selection copy
     }
+    if (silentFailure) return false;
     try {
       urlInput.focus();
       urlInput.select();
       urlInput.setSelectionRange(0, 99999);
       const ok = document.execCommand('copy');
       showShareStatus(
-        ok ? 'Link copied to clipboard' : 'Link selected — press Cmd/Ctrl+C to copy.',
+        ok ? 'Copied to clipboard' : 'Link selected — press Cmd/Ctrl+C to copy.',
         ok ? 'success' : 'error',
         ok ? 2000 : 0
       );
+      return ok;
     } catch {
       showShareStatus('Select and copy the link above.', 'error');
+      return false;
     }
   }
 
@@ -280,13 +303,13 @@ export function initShareModal() {
     details.classList.toggle('is-warning', Boolean(hasWarn));
 
     if (result.mode === 'server') {
-      const bytes = result.bytes ? ` Stored deck: ${formatShareBytes(result.bytes)}.` : '';
-      const lockNote = result.passwordProtected ? ' Locked with passphrase.' : '';
-      const permNote = result.permanent ? ' Permanent Passport link.' : ' Active for 90 days.';
+      const bytes = result.bytes ? ` · ${formatShareBytes(result.bytes)}` : '';
+      const lockNote = result.passwordProtected ? ' · Passphrase locked' : '';
+      const permNote = result.permanent ? ' · Permanent Passport link' : ' · Active 90 days';
       const imgWarn = failedImgs > 0
-        ? ` ${failedImgs} image${failedImgs === 1 ? '' : 's'} could not be optimized — download JSON backup for a full copy.`
+        ? ` · ${failedImgs} image${failedImgs === 1 ? '' : 's'} omitted (export JSON for full copy)`
         : '';
-      details.textContent = `Short hosted link ready.${bytes}${lockNote}${permNote}${imgWarn}`;
+      details.textContent = `Viewers get their own copy${bytes}${lockNote}${permNote}${imgWarn}`;
       return;
     }
     if (result.strippedCount > 0) {

@@ -158,7 +158,11 @@ function buildSlide(slide, index, rendererMap = renderers) {
     }
 
     nodes.forEach((node) => {
-        if (node.nodeType === Node.ELEMENT_NODE && /** @type {Element} */ (node).classList.contains('badge')) {
+        if (
+            node.nodeType === Node.ELEMENT_NODE &&
+            /** @type {Element} */ (node).classList.contains('badge') &&
+            !/** @type {Element} */ (node).classList.contains('title__eyebrow')
+        ) {
             section.appendChild(node);
         } else {
             content.appendChild(node);
@@ -323,18 +327,31 @@ function getPlainSlideText(value) {
 }
 
 function resolveFontFamily(font) {
-    const presets = {
-        sans: '"Inter", "Helvetica Neue", Arial, sans-serif',
-        mono: '"Space Mono", "IBM Plex Mono", monospace',
-        grotesk: '"Space Grotesk", sans-serif',
-        jetbrains: '"JetBrains Mono", monospace',
+    if (typeof font !== 'string' || !font.trim()) return '';
+    const lowerFont = font.trim().toLowerCase();
+
+    // Theme-aware presets: follow the active deck theme instead of locking slides
+    // to hardcoded default fonts when the user switches themes (e.g. Default -> Gameboy).
+    if (lowerFont === 'sans' || lowerFont === 'default' || lowerFont === 'theme') {
+        return '';
+    }
+    if (lowerFont === 'mono') {
+        return 'var(--font-mono)';
+    }
+    if (lowerFont === 'serif') {
+        return 'var(--theme-font-override, var(--font-serif))';
+    }
+    if (lowerFont === 'grotesk') {
+        return 'var(--theme-font-override, "Space Grotesk", var(--font-sans))';
+    }
+
+    const explicitPresets = {
+        jetbrains: 'var(--theme-font-override, "JetBrains Mono", monospace)',
         pixel: '"Press Start 2P", monospace',
     };
 
-    // Check if it's a preset
-    const lowerFont = font.toLowerCase();
-    if (presets[lowerFont]) {
-        return presets[lowerFont];
+    if (explicitPresets[lowerFont]) {
+        return explicitPresets[lowerFont];
     }
 
     // Otherwise use as custom font (wrap in quotes if not already)
@@ -350,7 +367,9 @@ function resolveFontFamily(font) {
 
 export function renderTitleSlide(section, slide) {
     if (slide.eyebrow) {
-        section.appendChild(createBadge(slide.eyebrow));
+        const eyebrowBadge = createBadge(slide.eyebrow);
+        eyebrowBadge.classList.add('title__eyebrow');
+        section.appendChild(eyebrowBadge);
     }
 
     if (slide.title) {

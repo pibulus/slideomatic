@@ -6,6 +6,7 @@ import {
   corsHeaders,
   normalizeAllowedImageMime,
   sniffImageMime,
+  readBlobStrong,
 } from './utils/common.js';
 
 const ASSET_SECURITY_HEADERS = {
@@ -52,7 +53,7 @@ export async function handler(event, deps = {}) {
     }
 
     const store = getStoreFn(STORE_NAMES.ASSETS);
-    const result = await store.getWithMetadata(assetId, { type: 'arrayBuffer' });
+    const result = await readBlobStrong(store, 'getWithMetadata', assetId, { type: 'arrayBuffer' });
 
     if (!result) {
       return {
@@ -101,7 +102,7 @@ export async function handler(event, deps = {}) {
 
 async function handleHead(assetId, getStoreFn = defaultGetStore) {
   const store = getStoreFn(STORE_NAMES.ASSETS);
-  const metadata = await store.getMetadata(assetId);
+  const metadata = await readBlobStrong(store, 'getMetadata', assetId);
   if (!metadata) {
     return {
       statusCode: 404,

@@ -885,6 +885,7 @@ async function initDeckWithTheme() {
   initHudControls();
   initRadioDock();
   initDeckPanel({
+    duplicateDeck: duplicateActiveDeck,
     downloadDeck,
     downloadPdf: () => handleDownloadPdf(getEditDrawerContext()),
     triggerDeckUpload: () => document.getElementById('deck-upload')?.click(),
@@ -945,6 +946,8 @@ function handleInitialIntent() {
       openEditDrawer('deck');
     } else if (openIntent === 'settings') {
       openSettingsModal();
+    } else if (openIntent === 'voice') {
+      openCheatConsole({ voiceFirst: true });
     } else if (openIntent === 'edit') {
       const isMobileViewport = window.matchMedia('(max-width: 768px)').matches;
       if (!isMobileViewport) {
@@ -952,6 +955,49 @@ function handleInitialIntent() {
       }
     }
   });
+}
+
+function duplicateActiveDeck() {
+  if (!Array.isArray(slides) || slides.length === 0) return;
+  const newDeckId = generateDeckId();
+  const storageKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(newDeckId)}`;
+  const baseName = getCurrentDeckDisplayName();
+  const nextName = baseName && baseName !== 'Untitled deck' ? `Copy of ${baseName}` : 'Untitled copy';
+  const now = Date.now();
+  const currentTheme = getCurrentTheme();
+  const payload = {
+    version: 1,
+    updatedAt: now,
+    source: `duplicate:${activeDeckId || 'current'}`,
+    slides: JSON.parse(JSON.stringify(slides)),
+    meta: {
+      name: nextName,
+      customName: true,
+      updatedAt: now,
+      deckId: newDeckId,
+      starred: false,
+    },
+    ...(currentTheme && typeof currentTheme === 'object' ? { theme: currentTheme } : {}),
+  };
+
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(payload));
+    localStorage.setItem('slideomatic:last-deck', newDeckId);
+    setActiveDeckId(newDeckId);
+    setDeckStorageKey(storageKey);
+    if (window.history && typeof window.history.replaceState === 'function') {
+      const target = new URL('/deck.html', window.location.origin);
+      target.hash = `deck=${encodeURIComponent(newDeckId)}`;
+      window.history.replaceState({}, '', target.toString());
+    }
+    updateDeckNameDisplay();
+    showHudStatus(`Duplicated as "${nextName}"`, 'success');
+    setTimeout(hideHudStatus, 1800);
+  } catch (error) {
+    console.warn('Unable to duplicate active deck:', error);
+    showHudStatus('Could not duplicate deck — storage may be full', 'error');
+    setTimeout(hideHudStatus, 2600);
+  }
 }
 
 let toggleHudHidden = () => {};

@@ -66,8 +66,15 @@
 
 [[redirects]]
   from = "/sovereign-passport.json"
-  to = "/decks/sovereign-passport.json"
-  status = 200
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/decks/sovereign-passport.json"
+  to = "/404.html"
+  status = 404
+  force = true
 
 # Internal repo/source files & exploit probes must never be served on publish="."
 [[redirects]]

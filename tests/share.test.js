@@ -535,3 +535,99 @@ test('share handler externalizes multi-frame slide images, extracts OG themeAcce
   assert.equal(secondCreated.optimization.globalDeduplicatedCount, 1);
   assert.equal(assetStore.items.size, 1);
 });
+
+test('share and asset handlers request strong consistency and fall back gracefully on BlobsConsistencyError', async () => {
+  const { getStore } = createMemoryStores();
+  const observedReads = [];
+
+  const trackingGetStore = (name) => {
+    const store = getStore(name);
+    return {
+      ...store,
+      async get(key, opts = {}) {
+        observedReads.push({ name, method: 'get', key, consistency: opts.consistency });
+        return store.get(key, opts);
+      },
+      async getWithMetadata(key, opts = {}) {
+        observedReads.push({ name, method: 'getWithMetadata', key, consistency: opts.consistency });
+        return store.getWithMetadata(key, opts);
+      },
+      async getMetadata(key, opts = {}) {
+        observedReads.push({ name, method: 'getMetadata', key, consistency: opts.consistency });
+        return store.getMetadata(key, opts);
+      },
+    };
+  };
+
+  const deps = { getStore: trackingGetStore, connectLambda: () => {} };
+  const postRes = await handler(
+    {
+      httpMethod: 'POST',
+      headers: { host: 'slideomatic.app', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({
+        slides: [
+          {
+            type: 'image',
+            caption: 'Fresh share',
+            image: { src: `data:image/png;base64,${TINY_PNG_BASE64}`, alt: 'dot', originalFilename: 'dot.png' },
+          },
+        ],
+        meta: { title: 'Fresh Share' },
+      }),
+    },
+    deps
+  );
+  assert.equal(postRes.statusCode, 200);
+  const created = JSON.parse(postRes.body);
+
+  const getRes = await handler(
+    {
+      httpMethod: 'GET',
+      headers: { host: 'slideomatic.app' },
+      queryStringParameters: { id: created.id },
+    },
+    deps
+  );
+  assert.equal(getRes.statusCode, 200);
+  const fetched = JSON.parse(getRes.body);
+  const assetId = fetched.slides[0].image.assetId;
+
+  const assetRes = await assetHandler(
+    {
+      httpMethod: 'GET',
+      queryStringParameters: { id: assetId },
+    },
+    deps
+  );
+  assert.equal(assetRes.statusCode, 200);
+
+  const shareRead = observedReads.find((r) => r.name === STORE_NAMES.SHARES && r.method === 'getWithMetadata' && r.key === created.id);
+  const assetRead = observedReads.find((r) => r.name === STORE_NAMES.ASSETS && r.method === 'getWithMetadata' && r.key === assetId);
+  assert.equal(shareRead?.consistency, 'strong');
+  assert.equal(assetRead?.consistency, 'strong');
+
+  // Verify graceful fallback when a dev runtime throws BlobsConsistencyError
+  const fallbackGetStore = (name) => {
+    const store = getStore(name);
+    return {
+      ...store,
+      async getWithMetadata(key, opts = {}) {
+        if (opts.consistency === 'strong') {
+          const err = new Error('No uncachedEdgeURL');
+          err.name = 'BlobsConsistencyError';
+          throw err;
+        }
+        return store.getWithMetadata(key, opts);
+      },
+    };
+  };
+  const fallbackRes = await handler(
+    {
+      httpMethod: 'GET',
+      headers: { host: 'slideomatic.app' },
+      queryStringParameters: { id: created.id },
+    },
+    { getStore: fallbackGetStore, connectLambda: () => {} }
+  );
+  assert.equal(fallbackRes.statusCode, 200);
+});

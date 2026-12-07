@@ -33,7 +33,6 @@ try {
   validateOptional('decks/guide.json', validateSlides);
   validateOptional('decks/demo-deck.json', validateSlides);
   validateOptional('decks/design-resources.json', validateSlides);
-  validateOptional('decks/sovereign-passport.json', validateSlides);
   validateTheme('theme.json');
   validateOptional('deck-collections.json', validateCollections);
   validateOptional('autolinks.json', validateAutolinks);

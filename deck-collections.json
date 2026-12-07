@@ -3,16 +3,10 @@
     "id": "design-starter-pack",
     "eyebrow": "Grab-and-go set",
     "title": "Design Starter Pack",
-    "tagline": "A couple of fresh decks to get started with.",
-    "description": "Resources and hot tips, cheat codes and useful links, all the fun stuff. These slides get updated as I find more cool stuff.",
-    "shareLabel": "Share the vibes",
+    "tagline": "Two ready-to-remix decks to get rolling.",
+    "description": "Branding mental models, free tools, type foundries, and practical shortcuts — kept fresh as better stuff turns up.",
+    "shareLabel": "Share the pack",
     "decks": [
-      {
-        "id": "sovereign-passport",
-        "title": "The Sovereign Passport Architecture",
-        "summary": "Zero accounts, zero passwords, zero server surveillance: how TalkType's holofoil Passport Cartridge, PBKDF2/HKDF sync, 4-word keys, and self-email recovery work.",
-        "slides": "sovereign-passport"
-      },
       {
         "id": "brand-visual",
         "title": "Brand and Visual Presentation",
@@ -22,7 +16,7 @@
       {
         "id": "design-resources",
         "title": "Free Design Resources",
-        "summary": "Curated toolbox full of free resources, cool tools, cheat codes, color pickers, font libraries, and inspiration boards.",
+        "summary": "Curated toolbox full of free tools, cheat codes, color pickers, font libraries, and inspiration boards.",
         "slides": "design-resources"
       }
     ]

@@ -141,15 +141,30 @@
 
           <div class="start-deck__grid">
             <a class="start-card start-card--blank" href="deck.html#deck=new&open=edit">
-              <span class="start-card__kicker">Fresh canvas</span>
+              <span class="start-card__head">
+                <span class="start-card__kicker">Fresh canvas</span>
+              </span>
               <span class="start-card__name">Start blank</span>
-              <span class="start-card__desc">Jump into slide 1 with local auto-save ready the moment you type.</span>
+              <span class="start-card__desc">Jump into slide 1. Auto-saves locally the moment text lands.</span>
+            </a>
+
+            <a class="start-card start-card--voice" href="deck.html#deck=new&open=voice">
+              <span class="start-card__head">
+                <span class="start-card__kicker">Voice to deck</span>
+                <span class="start-card__icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
+                </span>
+              </span>
+              <span class="start-card__name">Speak a deck</span>
+              <span class="start-card__desc">Talk out a rough idea and watch a starter deck take shape.</span>
             </a>
 
             <button class="start-card start-card--guide" type="button" data-action="open-demo">
-              <span class="start-card__kicker">Interactive tour · 9 slides</span>
-              <span class="start-card__name">Open welcome deck</span>
-              <span class="start-card__desc">Feel the keyboard flow, vertical frames, and drawer in 30 seconds.</span>
+              <span class="start-card__head">
+                <span class="start-card__kicker">Interactive tour · 9 slides</span>
+              </span>
+              <span class="start-card__name">Take the tour</span>
+              <span class="start-card__desc">Feel keyboard flow, vertical frames, and theme swaps in 30 seconds.</span>
             </button>
           </div>
 
@@ -177,13 +192,6 @@
 
           <div class="start-deck__utility">
             <p class="start-deck__reassurance">Free · No sign-up · JSON &amp; PDF export</p>
-            <div class="start-deck__quick-links">
-              <button class="text-action" type="button" data-new-mode="upload">Import JSON</button>
-              <span aria-hidden="true">·</span>
-              <button class="text-action" type="button" data-new-mode="paste">Paste JSON</button>
-              <span aria-hidden="true">·</span>
-              <a class="text-action" href="deck.html#slides=guide">Field guide</a>
-            </div>
           </div>
           <input type="file" id="upload-input" aria-label="Import deck JSON file" accept=".sld,.som,.deck,.json,application/json" style="display: none;" />
         </div>
@@ -194,7 +202,7 @@
         <header class="deck-shelf__header">
           <div>
             <h2>Saved Decks</h2>
-            <p class="deck-shelf__subtitle">Local drafts from this browser. Reopen, star, duplicate, or delete them here.</p>
+            <p class="deck-shelf__subtitle">Local drafts in this browser. Click a card to open, click a title to rename.</p>
           </div>
           <div class="deck-shelf__actions">
             <button class="link-button" type="button" data-new-mode="upload">Import JSON</button>
@@ -204,7 +212,7 @@
         <ul class="deck-shelf__list" id="deck-shelf-list">
           <li class="deck-shelf__empty" id="deck-shelf-empty">
             <p>No saved decks yet</p>
-            <p class="deck-shelf__empty-hint">Start blank or pick a shape above—your drafts appear here automatically.</p>
+            <p class="deck-shelf__empty-hint">Start blank, speak an idea, or pick a shape above — drafts appear here automatically.</p>
           </li>
         </ul>
       </section>
@@ -212,9 +220,9 @@
       <!-- ===== COLLECTION PROMO ===== -->
       <section class="collection-promo">
         <div class="collection-promo__content">
-          <p class="collection-promo__eyebrow">Curated starter pack · 3 decks</p>
+          <p class="collection-promo__eyebrow">Curated starter pack · 2 decks</p>
           <h2>Design Starter Pack</h2>
-          <p class="collection-promo__subtitle">Three ready-made decks to poke around in—branding mental models, free design tools, and architecture notes.</p>
+          <p class="collection-promo__subtitle">Two ready-made decks to poke around in — branding mental models and a toolbox of free design links.</p>
         </div>
         <div class="collection-promo__actions">
           <a class="button button--secondary" href="/collections">Browse collections</a>
@@ -542,9 +550,18 @@
         if (deck.starred) {
           item.classList.add('deck-card--starred');
         }
+        item.setAttribute('role', 'button');
+        item.tabIndex = 0;
+        item.setAttribute('aria-label', `Open ${deck.name}`);
 
-        item.style.cursor = 'pointer';
         item.addEventListener('click', () => openDeck(deck.id));
+        item.addEventListener('keydown', (e) => {
+          if (e.target !== item) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openDeck(deck.id);
+          }
+        });
 
         const meta = document.createElement('div');
         meta.className = 'deck-card__meta';
@@ -564,9 +581,16 @@
         });
         nameRow.append(starBtn);
 
-        const name = document.createElement('p');
+        const name = document.createElement('button');
+        name.type = 'button';
         name.className = 'deck-card__name';
         name.textContent = deck.name;
+        name.title = 'Click to rename';
+        name.setAttribute('aria-label', `Rename ${deck.name}`);
+        name.addEventListener('click', (e) => {
+          e.stopPropagation();
+          startInlineRename(deck, name);
+        });
 
         nameRow.append(name);
 
@@ -576,46 +600,60 @@
 
         meta.append(nameRow, details);
 
-        const actions = document.createElement('div');
-        actions.className = 'deck-card__actions';
-
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.textContent = 'Open';
-        openBtn.setAttribute('aria-label', `Open ${deck.name}`);
-        openBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          openDeck(deck.id);
-        });
-
-        const renameBtn = document.createElement('button');
-        renameBtn.type = 'button';
-        renameBtn.textContent = 'Rename';
-        renameBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          renameDeck(deck);
-        });
-
-        const duplicateBtn = document.createElement('button');
-        duplicateBtn.type = 'button';
-        duplicateBtn.textContent = 'Duplicate';
-        duplicateBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          duplicateDeck(deck);
-        });
-
         const deleteBtn = document.createElement('button');
         deleteBtn.type = 'button';
-        deleteBtn.textContent = 'Delete';
+        deleteBtn.className = 'deck-card__delete';
+        deleteBtn.setAttribute('aria-label', `Delete ${deck.name}`);
+        deleteBtn.title = 'Delete deck';
+        deleteBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
         deleteBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           deleteDeck(deck);
         });
 
-        actions.append(openBtn, renameBtn, duplicateBtn, deleteBtn);
-
-        item.append(meta, actions);
+        item.append(meta, deleteBtn);
         return item;
+      }
+
+      function startInlineRename(deck, nameEl) {
+        if (!deck || !nameEl || nameEl.dataset.editing === 'true') return;
+        nameEl.dataset.editing = 'true';
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'deck-card__name-input';
+        input.value = deck.name;
+        input.setAttribute('aria-label', 'Deck name');
+
+        let finished = false;
+        const finish = (commit) => {
+          if (finished) return;
+          finished = true;
+          const nextName = input.value.trim();
+          if (commit && nextName && nextName !== deck.name) {
+            saveDeckName(deck, nextName);
+          } else {
+            input.replaceWith(nameEl);
+            delete nameEl.dataset.editing;
+          }
+        };
+
+        input.addEventListener('click', (e) => e.stopPropagation());
+        input.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            finish(true);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            finish(false);
+          }
+        });
+        input.addEventListener('blur', () => finish(true));
+
+        nameEl.replaceWith(input);
+        input.focus();
+        input.select();
       }
 
       function formatDeckTimestamp(timestamp) {
@@ -672,12 +710,8 @@
         });
       }
 
-      function renameDeck(deck) {
-        if (!deck) return;
-        const proposed = window.prompt('Name this deck', deck.name);
-        if (!proposed) return;
-        const name = proposed.trim();
-        if (!name) return;
+      function saveDeckName(deck, name) {
+        if (!deck || !name) return;
         const payload = getDeckPayload(deck.id);
         if (!payload) return;
         payload.meta = {
@@ -692,36 +726,6 @@
           showToast('Deck renamed', 'success');
         } catch (error) {
           showToast('Unable to save. Storage may be full.', 'error');
-        }
-      }
-
-      function duplicateDeck(deck) {
-        if (!deck) return;
-        const payload = getDeckPayload(deck.id);
-        if (!payload) return;
-
-        const newDeckId = generateDeckId();
-        const newName = `Copy of ${deck.name}`;
-        
-        const newPayload = {
-          ...payload,
-          meta: {
-            ...payload.meta,
-            name: newName,
-            updatedAt: Date.now(),
-            deckId: newDeckId,
-            starred: false // Don't copy starred status
-          },
-          updatedAt: Date.now(),
-          source: `duplicate:${deck.id}`
-        };
-
-        try {
-          localStorage.setItem(buildDeckKey(newDeckId), JSON.stringify(newPayload));
-          renderDeckShelf();
-          showToast('Deck duplicated', 'success');
-        } catch (error) {
-          showToast('Unable to duplicate deck. Storage may be full.', 'error');
         }
       }
 

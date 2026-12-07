@@ -49,8 +49,17 @@
   --ui-panel: #fbf1e4;
   --ui-control-bg: #f1e6d6;
   --ui-border: #1e1714;
-  --ui-font-sans: "Inter", "SF Pro", -apple-system, system-ui, sans-serif;
+  --ui-font-sans: "Space Grotesk", "Inter", "SF Pro", -apple-system, system-ui, sans-serif;
+  --ui-font-body: "Inter", "SF Pro", -apple-system, system-ui, sans-serif;
   --ui-font-mono: "JetBrains Mono", "Fira Code", "Roboto Mono", monospace;
+
+  /* Theme-adaptive drawer accents (updated dynamically by applyTheme) */
+  --drawer-accent: #feca57;
+  --drawer-accent-ink: #1e1714;
+  --drawer-surface: #ff9ff3;
+  --drawer-surface-ink: #1e1714;
+  --drawer-header-tint: color-mix(in srgb, #ff9ff3 18%, #fbf1e4);
+  --drawer-section-tint: color-mix(in srgb, #feca57 18%, #fbf1e4);
 
   /* Core Palette - Mapped to Risograph */
   --color-bg: var(--cream);

@@ -23,7 +23,8 @@ import {
   inferMimeFromPath,
   verifyPassportToken,
   extractPassportToken,
-  summarizeDeckMeta
+  summarizeDeckMeta,
+  readBlobStrong
 } from './utils/common.js';
 
 const MAX_ASSETS_PER_SHARE = 60;
@@ -233,7 +234,7 @@ async function handlePost(event, deps = {}) {
 
   const store = getStoreFn(STORE_NAMES.SHARES);
   if (customSlug) {
-    const existing = await store.get(customSlug);
+    const existing = await readBlobStrong(store, 'get', customSlug);
     if (existing) {
       return {
         statusCode: 409,
@@ -366,7 +367,7 @@ async function handleGet(event, deps = {}) {
   }
 
   const store = getStoreFn(STORE_NAMES.SHARES);
-  const result = await store.getWithMetadata(id, { type: 'json' });
+  const result = await readBlobStrong(store, 'getWithMetadata', id, { type: 'json' });
   const record = result?.data;
 
   if (!record) {
@@ -482,15 +483,15 @@ async function refreshShareExpiry(store, id, record, metadata = {}, getStoreFn =
 
 async function createUniqueShareId(store, attempt = 0) {
   const slug = generateShareSlug();
-  const existing = await store.get(slug);
+  const existing = await readBlobStrong(store, 'get', slug);
   if (!existing) return slug;
   if (attempt >= 5) {
     const fallback = `${slug}-${crypto.randomBytes(2).toString('hex')}`;
-    const fallbackExisting = await store.get(fallback);
+    const fallbackExisting = await readBlobStrong(store, 'get', fallback);
     if (!fallbackExisting) return fallback;
     for (let i = 0; i < 5; i += 1) {
       const lastResort = `${slug}-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-      if (!(await store.get(lastResort))) return lastResort;
+      if (!(await readBlobStrong(store, 'get', lastResort))) return lastResort;
     }
     throw new Error('Could not allocate unique share slug');
   }
@@ -802,10 +803,10 @@ async function buildGlobalAssetHashMap(assetStore) {
 
 async function extendAssetExpiry(assetStore, assetId, options = {}) {
   try {
-    const asset = await assetStore.get(assetId, { type: 'arrayBuffer' });
+    const asset = await readBlobStrong(assetStore, 'get', assetId, { type: 'arrayBuffer' });
     if (!asset) return;
 
-    const wrapper = await assetStore.getMetadata(assetId);
+    const wrapper = await readBlobStrong(assetStore, 'getMetadata', assetId);
     if (!wrapper) return;
     const meta = wrapper.metadata || {};
 

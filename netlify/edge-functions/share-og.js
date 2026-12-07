@@ -175,9 +175,15 @@ export default async (request, context) => {
   let metaNotFound = false;
   try {
     const metaEndpoint = new URL(`/.netlify/functions/share?id=${encodeURIComponent(slug)}&meta=1`, url.origin);
-    const metaRes = await fetch(metaEndpoint.toString(), {
+    let metaRes = await fetch(metaEndpoint.toString(), {
       headers: { accept: 'application/json' },
     });
+    if (metaRes.status === 404) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      metaRes = await fetch(metaEndpoint.toString(), {
+        headers: { accept: 'application/json' },
+      });
+    }
     if (metaRes.ok) {
       meta = await metaRes.json();
     } else if (metaRes.status === 404) {

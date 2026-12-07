@@ -22,10 +22,10 @@ body {
   max-width: var(--collection-max-width);
   margin: 0 auto;
   padding: clamp(28px, 4vw, 48px);
-  background: rgba(var(--warm-white-rgb, 255, 254, 247), 0.94);
+  background: var(--paper, #FFFEF7);
   border: 4px solid var(--ink);
   border-radius: 24px;
-  box-shadow: 10px 10px 0 rgba(26, 21, 34, 0.2);
+  box-shadow: 10px 10px 0 rgba(30, 23, 20, 0.2);
   position: relative;
   overflow: hidden;
 }
@@ -146,11 +146,11 @@ body {
   width: var(--collection-max-width);
   max-width: var(--collection-max-width);
   margin: clamp(20px, 4vw, 36px) auto 0;
-  background: rgba(var(--warm-white-rgb, 255, 254, 247), 0.95);
+  background: var(--paper, #FFFEF7);
   border: 4px solid var(--ink);
   border-radius: 24px;
   padding: clamp(24px, 4vw, 44px);
-  box-shadow: 10px 10px 0 rgba(26, 21, 34, 0.18);
+  box-shadow: 10px 10px 0 rgba(30, 23, 20, 0.18);
 }
 
 .collections__group-header {
@@ -182,18 +182,18 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
-  border: 3px solid var(--ink);
+  border: 3px solid var(--card-border, rgba(30, 23, 20, 0.86));
   border-radius: 20px;
   padding: clamp(16px, 2vw, 28px);
-  background: rgba(var(--warm-white-rgb), 0.85);
-  box-shadow: 6px 6px 0 rgba(26, 21, 34, 0.12);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  background: var(--card-cream, #FBF1E4);
+  box-shadow: 6px 6px 0 rgba(30, 23, 20, 0.14);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
 
 .collection-card:hover {
-  transform: translateY(-2px);
-  background: rgba(0, 120, 191, 0.05);
-  box-shadow: 8px 8px 0 rgba(26, 21, 34, 0.15);
+  transform: translate(-2px, -2px);
+  background: #F5E6CE;
+  box-shadow: 8px 8px 0 rgba(30, 23, 20, 0.2);
 }
 
 .collection-card__body {
