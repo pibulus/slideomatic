@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handler } from '../netlify/functions/share.js';
-import { handler as assetHandler } from '../netlify/functions/asset.js';
+import { handleShareEvent as handler } from '../netlify/functions/share.js';
+import { handleAssetEvent as assetHandler } from '../netlify/functions/asset.js';
 import { STORE_NAMES } from '../netlify/functions/utils/common.js';
 
 function createMemoryStores() {

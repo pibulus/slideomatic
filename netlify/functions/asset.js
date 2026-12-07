@@ -1,4 +1,4 @@
-import { connectLambda as defaultConnectLambda, getStore as defaultGetStore } from '@netlify/blobs';
+import { getStore as defaultGetStore } from '@netlify/blobs';
 import {
   STORE_NAMES,
   CACHE_HEADERS,
@@ -14,13 +14,14 @@ const ASSET_SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; sandbox",
 };
 
-export async function handler(event, deps = {}) {
-  const connectLambdaFn = deps.connectLambda || defaultConnectLambda;
+export async function handleAssetEvent(event, deps = {}) {
   const getStoreFn = deps.getStore || defaultGetStore;
-  try {
-    connectLambdaFn(event);
-  } catch {
-    // Allow running in local/unit test environments without Lambda context
+  if (typeof deps.connectLambda === 'function') {
+    try {
+      deps.connectLambda(event);
+    } catch {
+      // Allow running in local/unit test environments
+    }
   }
 
   try {
@@ -136,3 +137,27 @@ async function handleHead(assetId, getStoreFn = defaultGetStore) {
     body: '',
   };
 }
+
+// Netlify Functions v2 entrypoint — unlocks strong-consistency Blobs reads for
+// newly externalized deck assets.
+export default async (request) => {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const res = await handleAssetEvent({
+    httpMethod: method,
+    headers: Object.fromEntries(request.headers.entries()),
+    queryStringParameters: Object.fromEntries(url.searchParams.entries()),
+  });
+
+  const status = res.statusCode || 200;
+  const respBody = status === 204 || method === 'HEAD'
+    ? null
+    : res.isBase64Encoded
+      ? Buffer.from(res.body || '', 'base64')
+      : (res.body ?? '');
+
+  return new Response(respBody, {
+    status,
+    headers: res.headers || {},
+  });
+};

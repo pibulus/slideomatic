@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { connectLambda as defaultConnectLambda, getStore as defaultGetStore } from '@netlify/blobs';
+import { getStore as defaultGetStore } from '@netlify/blobs';
 import {
   STORE_NAMES,
   LIMITS,
@@ -88,12 +88,13 @@ function clearPasswordFailures(shareId, ip) {
   passwordFailureTracker.delete(`${shareId}:${ip}`);
 }
 
-export async function handler(event, deps = {}) {
-  const connectLambdaFn = deps.connectLambda || defaultConnectLambda;
-  try {
-    connectLambdaFn(event);
-  } catch {
-    // Allow running in local/unit test environments without Lambda context
+export async function handleShareEvent(event, deps = {}) {
+  if (typeof deps.connectLambda === 'function') {
+    try {
+      deps.connectLambda(event);
+    } catch {
+      // Allow running in local/unit test environments
+    }
   }
 
   try {
@@ -888,3 +889,37 @@ function gatherImageRefs(slides) {
   });
   return refs;
 }
+
+// Netlify Functions v2 entrypoint — automatically provides NETLIFY_BLOBS_CONTEXT
+// with `uncachedEdgeURL`, enabling true `{ consistency: 'strong' }` Blobs reads
+// so newly-created /s/<slug> share links resolve immediately at t=0ms.
+export default async (request, context) => {
+  const url = new URL(request.url);
+  const headers = Object.fromEntries(request.headers.entries());
+  if (context?.ip && !headers['x-nf-client-connection-ip']) {
+    headers['x-nf-client-connection-ip'] = context.ip;
+  }
+  const method = request.method.toUpperCase();
+  const body = method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
+    ? ''
+    : await request.text();
+
+  const res = await handleShareEvent({
+    httpMethod: method,
+    headers,
+    queryStringParameters: Object.fromEntries(url.searchParams.entries()),
+    body,
+  });
+
+  const status = res.statusCode || 200;
+  const respBody = status === 204
+    ? null
+    : res.isBase64Encoded
+      ? Buffer.from(res.body || '', 'base64')
+      : (res.body ?? '');
+
+  return new Response(respBody, {
+    status,
+    headers: res.headers || {},
+  });
+};
