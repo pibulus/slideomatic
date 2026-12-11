@@ -90,8 +90,17 @@ test('Deck Vault encrypts/decrypts round-trip, merges LWW + tombstones, and uses
 
   const payload = { v: 1, decks: { d1: { slides: [{ type: 'title', title: 'Hi' }], meta: { updatedAt: 100 } } }, deleted: {} };
   const env = await encryptDeckVault(payload, phrase);
+  const env2 = await encryptDeckVault(payload, phrase);
+  const envObj1 = JSON.parse(env);
+  const envObj2 = JSON.parse(env2);
+  assert.equal(envObj1.v, 2);
+  assert.equal(typeof envObj1.salt, 'string');
+  assert.equal(Buffer.from(envObj1.salt, 'base64').length, 16);
+  assert.notEqual(envObj1.salt, envObj2.salt);
+  assert.notEqual(envObj1.iv, envObj2.iv);
   const decoded = await decryptDeckVault(env, phrase);
   assert.deepEqual(decoded, payload);
+  assert.deepEqual(await decryptDeckVault(env2, phrase), payload);
 
   await assert.rejects(() => decryptDeckVault(env, generatePassphrase()));
 
@@ -101,6 +110,7 @@ test('Deck Vault encrypts/decrypts round-trip, merges LWW + tombstones, and uses
         keepLocal: { slides: [], meta: { updatedAt: 200 } },
         overwritten: { slides: [{ type: 'title', title: 'old' }], meta: { updatedAt: 100 } },
         deletedRemotely: { slides: [], meta: { updatedAt: 100 } },
+        deletedTie: { slides: [], meta: { updatedAt: 400 } },
       },
       deleted: {},
     },
@@ -109,15 +119,16 @@ test('Deck Vault encrypts/decrypts round-trip, merges LWW + tombstones, and uses
         overwritten: { slides: [{ type: 'title', title: 'new' }], meta: { updatedAt: 300 } },
         fromRemote: { slides: [], meta: { updatedAt: 150 } },
       },
-      deleted: { deletedRemotely: 500 },
+      deleted: { deletedRemotely: 500, deletedTie: 400 },
     },
   );
   assert.ok(merged.merged.decks.keepLocal);
   assert.ok(merged.merged.decks.fromRemote);
   assert.equal(merged.merged.decks.overwritten.slides[0].title, 'new');
   assert.equal(merged.merged.decks.deletedRemotely, undefined);
+  assert.equal(merged.merged.decks.deletedTie, undefined);
 
-  // Mock CHONK vault enforcing `{ data: string }` + 412 CAS retry
+  // Mock CHONK vault enforcing `{ data: string }` + `If-None-Match: *` create + 412 CAS retry
   let remoteRaw = null;
   let remoteEtag = null;
   let posts = 0;
@@ -143,6 +154,7 @@ test('Deck Vault encrypts/decrypts round-trip, merges LWW + tombstones, and uses
     const body = JSON.parse(opts.body);
     assert.equal(typeof body.data, 'string');
     if (posts === 1) {
+      assert.equal(opts.headers['If-None-Match'], '*');
       const remEnv = await encryptDeckVault(
         { v: 1, decks: { 'remote-1': { slides: [{ type: 'title', title: 'Phone' }], meta: { deckId: 'remote-1', updatedAt: 200 } } }, deleted: {} },
         phrase,

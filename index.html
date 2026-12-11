@@ -730,6 +730,7 @@
         };
         try {
           localStorage.setItem(buildDeckKey(deck.id), JSON.stringify(payload));
+          schedulePassportDeckSync();
           renderDeckShelf();
           showToast('Deck renamed', 'success');
         } catch (error) {
@@ -769,6 +770,7 @@
 
         try {
           localStorage.setItem(buildDeckKey(deck.id), JSON.stringify(payload));
+          schedulePassportDeckSync();
           renderDeckShelf();
           showToast(newStarredState ? '★ Added to favorites' : 'Removed from favorites', 'success');
         } catch (error) {

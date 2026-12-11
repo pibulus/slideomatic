@@ -20,19 +20,23 @@ import { walkSlideImages } from './slide-frames.js';
 import { PASSPORT_STORAGE_KEY, PASSPORT_LAST_SYNC_KEY, syncDeckVault } from './passport-vault.js';
 
 let vaultSyncTimer = null;
-function queueBackgroundDeckSync() {
-  if (typeof localStorage === 'undefined') return;
-  let phrase = '';
+function readStoredPassportPhrase() {
+  if (typeof localStorage === 'undefined') return '';
   try {
     const raw = localStorage.getItem(PASSPORT_STORAGE_KEY);
-    if (raw) phrase = JSON.parse(raw)?.phrase || '';
+    return raw ? String(JSON.parse(raw)?.phrase || '').trim() : '';
   } catch {
-    phrase = '';
+    return '';
   }
-  if (!phrase) return;
+}
+
+function queueBackgroundDeckSync() {
+  if (!readStoredPassportPhrase()) return;
   clearTimeout(vaultSyncTimer);
   vaultSyncTimer = setTimeout(() => {
-    void syncDeckVault(phrase)
+    const activePhrase = readStoredPassportPhrase();
+    if (!activePhrase) return;
+    void syncDeckVault(activePhrase)
       .then(() => {
         try {
           localStorage.setItem(PASSPORT_LAST_SYNC_KEY, new Date().toISOString());
@@ -145,6 +149,25 @@ export async function loadSlides() {
   }
 
   if (activeDeckId) {
+    // Pull latest remote edits from encrypted Deck Vault before opening the editor
+    // so sequential edits on another device are never silently clobbered.
+    const activePhrase = readStoredPassportPhrase();
+    if (activePhrase) {
+      try {
+        await Promise.race([
+          syncDeckVault(activePhrase).then(() => {
+            try {
+              localStorage.setItem(PASSPORT_LAST_SYNC_KEY, new Date().toISOString());
+            } catch {
+              // ignore
+            }
+          }),
+          new Promise((resolve) => setTimeout(resolve, 4000)),
+        ]);
+      } catch {
+        // Offline or vault unreachable — proceed seamlessly with local save
+      }
+    }
     const stored = loadPersistedDeck();
     if (Array.isArray(stored)) {
       return stored.slice();

@@ -2,8 +2,8 @@
 // Slide-o-matic Encrypted Deck Vault (SoftStack Passport v2)
 // ═══════════════════════════════════════════════════════════════════════════
 // Zero accounts, zero plaintext on the wire:
-// - Vault address = SHA-256("slideomatic-vault-v1:" + normalizedPhrase)
-// - Encryption key = PBKDF2-SHA256(normalizedPhrase, "slideomatic-enc-v1:", 100k)
+// - Vault address = PBKDF2-SHA256(normalizedPhrase, "slideomatic-vault-v1:", 100k)
+// - Encryption key = PBKDF2-SHA256(normalizedPhrase, random 16-byte salt, 100k) -> AES-256-GCM (v: 2)
 // - Endpoint = https://vault.talktype.app/vault/slideomatic/<hash>
 // - Conditional-write CAS (`If-Match` / `If-None-Match: *`) + LWW merge + tombstones
 
@@ -40,19 +40,35 @@ function normalizeWords(raw) {
   return String(raw ?? '')
     .trim()
     .toLowerCase()
-    .replace(/[^a-z]+/g, '-')
+    .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
 
 export async function getDeckVaultHash(rawPhrase) {
   const phrase = normalizeWords(rawPhrase);
   if (!phrase) throw new Error('Invalid 4-word passkey.');
-  const bytes = new TextEncoder().encode(`slideomatic-vault-v1:${phrase}`);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  const enc = new TextEncoder();
+  const baseKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    enc.encode(phrase),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await globalThis.crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode('slideomatic-vault-v1:'),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function deriveAesKey(rawPhrase) {
+async function deriveAesKey(rawPhrase, saltBytes) {
   const phrase = normalizeWords(rawPhrase);
   const enc = new TextEncoder();
   const baseKey = await globalThis.crypto.subtle.importKey(
@@ -65,7 +81,7 @@ async function deriveAesKey(rawPhrase) {
   return await globalThis.crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
-      salt: enc.encode('slideomatic-enc-v1:'),
+      salt: saltBytes,
       iterations: PBKDF2_ITERATIONS,
       hash: 'SHA-256',
     },
@@ -77,14 +93,16 @@ async function deriveAesKey(rawPhrase) {
 }
 
 export async function encryptDeckVault(payload, rawPhrase) {
-  const key = await deriveAesKey(rawPhrase);
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const key = await deriveAesKey(rawPhrase, salt);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(JSON.stringify(payload));
   const encrypted = new Uint8Array(
     await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext),
   );
   return JSON.stringify({
-    v: 1,
+    v: 2,
+    salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
     ciphertext: bytesToBase64(encrypted),
   });
@@ -92,10 +110,20 @@ export async function encryptDeckVault(payload, rawPhrase) {
 
 export async function decryptDeckVault(envelope, rawPhrase) {
   const parsed = typeof envelope === 'string' ? JSON.parse(envelope) : envelope;
-  if (!parsed || parsed.v !== 1 || typeof parsed.iv !== 'string' || typeof parsed.ciphertext !== 'string') {
+  if (
+    !parsed ||
+    (parsed.v !== 1 && parsed.v !== 2) ||
+    typeof parsed.iv !== 'string' ||
+    typeof parsed.ciphertext !== 'string' ||
+    (parsed.v === 2 && (typeof parsed.salt !== 'string' || !parsed.salt))
+  ) {
     throw new Error('Malformed encrypted deck vault envelope.');
   }
-  const key = await deriveAesKey(rawPhrase);
+  const saltBytes =
+    parsed.v === 2
+      ? base64ToBytes(parsed.salt)
+      : new TextEncoder().encode('slideomatic-enc-v1:');
+  const key = await deriveAesKey(rawPhrase, saltBytes);
   const iv = base64ToBytes(parsed.iv);
   const ciphertext = base64ToBytes(parsed.ciphertext);
   const decrypted = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
@@ -272,7 +300,7 @@ export function mergeDeckVaultSnapshots(localSnap, remoteSnap) {
     const locTs = Number(loc?.meta?.updatedAt) || 0;
     const remTs = Number(rem?.meta?.updatedAt) || 0;
 
-    if (delTs > Math.max(locTs, remTs)) {
+    if (delTs > 0 && delTs >= Math.max(locTs, remTs)) {
       if (loc) {
         localChanged = true;
         receivedRemoteUpdates = true;
@@ -297,9 +325,12 @@ export function mergeDeckVaultSnapshots(localSnap, remoteSnap) {
       .slice(0, MAX_TOMBSTONES),
   );
 
+  const sortObj = (obj) =>
+    Object.fromEntries(Object.keys(obj).sort().map((k) => [k, obj[k]]));
+
   const remoteChanged =
-    JSON.stringify(mergedDecks) !== JSON.stringify(remoteDecks) ||
-    JSON.stringify(trimmedDeleted) !== JSON.stringify(remoteDeleted);
+    JSON.stringify(sortObj(mergedDecks)) !== JSON.stringify(sortObj(remoteDecks)) ||
+    JSON.stringify(sortObj(trimmedDeleted)) !== JSON.stringify(sortObj(remoteDeleted));
 
   return {
     merged: { v: 1, decks: mergedDecks, deleted: trimmedDeleted },
