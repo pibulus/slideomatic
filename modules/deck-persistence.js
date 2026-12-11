@@ -17,6 +17,32 @@ import {
 import { deriveDeckName } from './utils.js';
 import { validateSlides } from './validation.js';
 import { walkSlideImages } from './slide-frames.js';
+import { PASSPORT_STORAGE_KEY, PASSPORT_LAST_SYNC_KEY, syncDeckVault } from './passport-vault.js';
+
+let vaultSyncTimer = null;
+function queueBackgroundDeckSync() {
+  if (typeof localStorage === 'undefined') return;
+  let phrase = '';
+  try {
+    const raw = localStorage.getItem(PASSPORT_STORAGE_KEY);
+    if (raw) phrase = JSON.parse(raw)?.phrase || '';
+  } catch {
+    phrase = '';
+  }
+  if (!phrase) return;
+  clearTimeout(vaultSyncTimer);
+  vaultSyncTimer = setTimeout(() => {
+    void syncDeckVault(phrase)
+      .then(() => {
+        try {
+          localStorage.setItem(PASSPORT_LAST_SYNC_KEY, new Date().toISOString());
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {});
+  }, 2500);
+}
 
 const noop = () => {};
 const CORRUPT_BACKUP_PREFIX = 'slideomatic_corrupt_backup:';
@@ -495,6 +521,7 @@ export function persistSlides(options = {}) {
     setDeckPersistFailureNotified(false);
     markDeckAsRecent(targetDeckId);
     updateDeckNameDisplayHook();
+    queueBackgroundDeckSync();
 
     if (!silent) {
       showSaveStatusHook('saved');

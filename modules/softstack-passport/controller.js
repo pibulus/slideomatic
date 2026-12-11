@@ -1,0 +1,789 @@
+/**
+ * SoftStack Passport v2 — shared interactive card controller.
+ *
+ * Framework-agnostic, SSR-safe, zero-dependency controller that owns every
+ * gesture and in-place DOM update:
+ *   - Render-once + in-place slot patching (`update(nextProps)`) so Svelte,
+ *     Preact/Fresh, and vanilla callers never destroy flip state or replay
+ *     entrance animations on async QR/avatar/status updates.
+ *   - Host-delegated listeners with full `destroy()` cleanup.
+ *   - 180° 3D flip with `aria-hidden` + `inert` + `aria-pressed` synchronization.
+ *   - Pointer-tracked holofoil tilt (rAF-throttled, desktop mouse only).
+ *   - Tap-to-shuffle holo skin + spring squish + lazy avatar resolution.
+ *   - Tap 4-word passkey (front or back) to copy with transient `Copied` badge.
+ */
+
+import { cardSeedFor, parseFourWordPasskey, PREVIEW_SEED } from "./identity.js";
+import { selectNamedSkin, selectSkin, shuffleSkinSeed } from "./skins.js";
+import { cardStyleFor, renderMembershipCard } from "./card.html.js";
+
+const ENTER_SETTLE_MS = 560;
+const SQUISH_DURATION_MS = 370;
+const COPY_FLASH_MS = 2200;
+const SHUFFLE_MODULO = 50;
+
+const DEFAULT_STAMPBOOK_URL = "https://vault.talktype.app/stamps";
+const FLEET_STAMPBOOK_HOST_RE =
+	/(?:^|\.)(?:talktype|ziplist|daysay|drshrink|qrbuddy|promapper|slideomatic|madebypablo)\.app$|(?:^|\.)quickcat\.club$/i;
+const CANONICAL_STAMP_SLUGS = new Set([
+	"talktype",
+	"ziplist",
+	"daysay",
+	"drshrink",
+	"qrbuddy",
+	"promapper",
+	"slideomatic",
+	"arcade",
+]);
+const STAMPBOOK_CACHE = new Map();
+const STAMPBOOK_SYNCED = new Set();
+
+function resolveStampBookUrl(props) {
+	if (props.disableStampBook) return "";
+	if (typeof props.stampBookUrl === "string" && props.stampBookUrl.trim()) {
+		return props.stampBookUrl.trim().replace(/\/+$/, "");
+	}
+	if (
+		typeof window === "undefined" ||
+		typeof fetch !== "function" ||
+		!window.location ||
+		!FLEET_STAMPBOOK_HOST_RE.test(window.location.hostname || "")
+	) {
+		return "";
+	}
+	return DEFAULT_STAMPBOOK_URL;
+}
+
+async function stampBookKeyFor(phrase) {
+	if (typeof crypto === "undefined" || !crypto.subtle || typeof TextEncoder === "undefined") {
+		return "";
+	}
+	const bytes = new TextEncoder().encode(`softstack-stampbook-v1:${phrase}`);
+	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+	let hex = "";
+	for (let i = 0; i < digest.length; i++) {
+		hex += digest[i].toString(16).padStart(2, "0");
+	}
+	return hex;
+}
+
+function readCachedStamps(key) {
+	const merged = new Set(STAMPBOOK_CACHE.get(key) || []);
+	try {
+		if (typeof localStorage !== "undefined") {
+			const raw = localStorage.getItem(`softstack:stamps:${key.slice(0, 12)}`);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) {
+					for (const s of parsed) {
+						if (typeof s === "string" && CANONICAL_STAMP_SLUGS.has(s)) merged.add(s);
+					}
+				}
+			}
+		}
+	} catch {
+		// Private browsing or blocked storage — ignore cleanly.
+	}
+	return Array.from(merged);
+}
+
+function writeCachedStamps(key, list) {
+	const clean = Array.from(
+		new Set(list.filter((s) => typeof s === "string" && CANONICAL_STAMP_SLUGS.has(s))),
+	);
+	STAMPBOOK_CACHE.set(key, new Set(clean));
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(`softstack:stamps:${key.slice(0, 12)}`, JSON.stringify(clean));
+		}
+	} catch {
+		// Ignore quota/privacy errors.
+	}
+	return clean;
+}
+
+function clamp(value, min = 0, max = 100) {
+	return Math.min(max, Math.max(min, value));
+}
+
+function resolveCardSeed(props) {
+	if (props.isPreview) return PREVIEW_SEED;
+	return (
+		cardSeedFor(props.cardSeed) ||
+		cardSeedFor(props.identity?.phrase) ||
+		cardSeedFor(props.identity?.cardSeed) ||
+		cardSeedFor(props.identity?.syncRoomId) ||
+		""
+	);
+}
+
+function resolveSkin(props, shuffleSeed) {
+	if (shuffleSeed > 0) return shuffleSkinSeed(shuffleSeed);
+	const seed = resolveCardSeed(props);
+	return props.skinName ? selectNamedSkin(props.skinName, seed) : selectSkin(seed);
+}
+
+/**
+ * Mount the canonical Passport v2 controller onto `host`.
+ *
+ * @param {HTMLElement} host
+ * @param {object} initialProps
+ * @param {object} [callbacks]
+ * @param {(seed: string, avatarStyle: string) => (string | Promise<string>)} [callbacks.resolveAvatar]
+ * @param {(phrase: string) => (boolean | void | Promise<boolean | void>)} [callbacks.onCopy]
+ * @param {(info: { skin: object, shuffleSeed: number, cardEl: HTMLElement | null }) => void} [callbacks.onShuffle]
+ * @param {(face: "front" | "back") => void} [callbacks.onFlip]
+ * @param {(file: File) => (void | Promise<void>)} [callbacks.onAvatarFile]
+ * @param {() => void} [callbacks.onAvatarReset]
+ */
+export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
+	if (!host || typeof document === "undefined") {
+		return {
+			update() {},
+			flip() {
+				return "front";
+			},
+			shuffleSkin() {},
+			setCopied() {},
+			getCardEl() {
+				return null;
+			},
+			destroy() {},
+		};
+	}
+
+	let props = { ...initialProps };
+	let lastIdentitySeed = resolveCardSeed(props);
+	let flipped = !props.isPreview && Boolean(props.flipped) ? "back" : "front";
+	let shuffleSeed = 0;
+	let isSquishing = false;
+	let isCopied = Boolean(props.copied);
+	let hasEntered = false;
+	let reducedMotion =
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	let destroyed = false;
+	let avatarReqSeq = 0;
+	let lastAvatarKey = "";
+	let resolvedAvatarUri = props.avatarUri || "";
+	let stampReqSeq = 0;
+	let syncedStamps = [];
+
+	function mergedStamps() {
+		const out = [];
+		const seen = new Set();
+		const pushList = (list) => {
+			if (!Array.isArray(list)) return;
+			for (const item of list) {
+				if (typeof item !== "string") continue;
+				const slug = item.trim().toLowerCase();
+				if (slug && !seen.has(slug)) {
+					seen.add(slug);
+					out.push(slug);
+				}
+			}
+		};
+		pushList(props.stamps);
+		pushList(syncedStamps);
+		return out;
+	}
+
+	function applySyncedStamps(nextList) {
+		const prev = mergedStamps().join(",");
+		syncedStamps = Array.isArray(nextList) ? nextList : [];
+		const after = mergedStamps().join(",");
+		if (after !== prev && !destroyed && !props.isPreview) {
+			patchInPlace(resolveSkin(props, shuffleSeed));
+		}
+	}
+
+	async function requestStampBook() {
+		if (destroyed || props.isPreview) return;
+		const baseUrl = resolveStampBookUrl(props);
+		if (!baseUrl) return;
+		const parsed = parseFourWordPasskey(props.identity?.phrase || "");
+		if (!parsed) return;
+		const seq = ++stampReqSeq;
+		const appSlug = String(props.appSlug || "").trim().toLowerCase();
+		const initialPropStamps = Array.isArray(props.stamps)
+			? props.stamps
+					.map((s) => (typeof s === "string" ? s.trim().toLowerCase() : ""))
+					.filter((s) => CANONICAL_STAMP_SLUGS.has(s))
+			: [];
+		if (CANONICAL_STAMP_SLUGS.has(appSlug) && !initialPropStamps.includes(appSlug)) {
+			initialPropStamps.push(appSlug);
+		}
+		try {
+			const key = await stampBookKeyFor(parsed.phrase);
+			if (!key || destroyed || seq !== stampReqSeq) return;
+			const cached = readCachedStamps(key);
+			if (cached.length) applySyncedStamps(cached);
+			const syncToken = `${key}|${initialPropStamps.join(",")}`;
+			if (STAMPBOOK_SYNCED.has(syncToken)) return;
+			const hasWrite = initialPropStamps.length > 0;
+			const res = await fetch(`${baseUrl}/${key}`, {
+				method: hasWrite ? "POST" : "GET",
+				headers: hasWrite ? { "Content-Type": "application/json" } : undefined,
+				body: hasWrite ? JSON.stringify({ apps: initialPropStamps }) : undefined,
+			});
+			if (!res.ok || destroyed || seq !== stampReqSeq) return;
+			const data = await res.json().catch(() => null);
+			if (destroyed || seq !== stampReqSeq || !Array.isArray(data?.stamps)) return;
+			STAMPBOOK_SYNCED.add(syncToken);
+			const clean = writeCachedStamps(key, data.stamps);
+			applySyncedStamps(clean);
+		} catch {
+			// Offline or blocked — silent fallback to local/JWT stamps.
+		}
+	}
+
+	// Pointer holofoil state
+	let mouseX = 50;
+	let mouseY = 50;
+	let pendingX = 50;
+	let pendingY = 50;
+	let isHovered = false;
+	let rafId = null;
+
+	// Timers
+	let enterTimer = null;
+	let squishTimer = null;
+	let copyTimer = null;
+
+	function getFlipEl() {
+		return host.querySelector("[data-passport-flip]");
+	}
+
+	function getCardEl() {
+		return host.querySelector("[data-passport-card]");
+	}
+
+	function getBackEl() {
+		return host.querySelector("[data-passport-card-back]");
+	}
+
+	function writePointerVars(x, y) {
+		const cardEl = getCardEl();
+		if (!cardEl) return;
+		const s = cardEl.style;
+		s.setProperty("--mx", `${x}%`);
+		s.setProperty("--my", `${y}%`);
+		s.setProperty("--pointer-x", `${x}%`);
+		s.setProperty("--pointer-y", `${y}%`);
+		s.setProperty("--bg-x", `${50 + (x - 50) * 0.5}%`);
+		s.setProperty("--bg-y", `${50 + (y - 50) * 0.5}%`);
+		s.setProperty(
+			"--from-center",
+			`${clamp(Math.hypot(y - 50, x - 50) / 50, 0, 1)}`,
+		);
+	}
+
+	function commitPointer() {
+		rafId = null;
+		mouseX = pendingX;
+		mouseY = pendingY;
+		writePointerVars(mouseX, mouseY);
+	}
+
+	function schedulePointer(x, y) {
+		pendingX = clamp(x);
+		pendingY = clamp(y);
+		if (rafId === null && typeof requestAnimationFrame === "function") {
+			rafId = requestAnimationFrame(commitPointer);
+		}
+	}
+
+	function settleToCenter() {
+		isHovered = false;
+		const cardEl = getCardEl();
+		if (cardEl) cardEl.style.setProperty("--hovered", "0");
+		schedulePointer(50, 50);
+	}
+
+	function applyAvatarToDom(uri) {
+		const cardEl = getCardEl();
+		if (!cardEl) return;
+		const chip = cardEl.querySelector(".avatar-chip");
+		if (!chip) return;
+		if (uri) {
+			const existingImg = chip.querySelector(".avatar-img");
+			if (existingImg) {
+				if (existingImg.getAttribute("src") !== uri) {
+					existingImg.setAttribute("src", uri);
+				}
+			} else {
+				const img = document.createElement("img");
+				img.src = uri;
+				img.alt = "";
+				img.className = "avatar-img";
+				img.draggable = false;
+				chip.replaceChildren(img);
+			}
+		} else {
+			const initials = props.identity?.initials || "SS";
+			const span = document.createElement("span");
+			span.className = "avatar-initials";
+			span.textContent = initials;
+			chip.replaceChildren(span);
+		}
+	}
+
+	function requestAvatar(skin) {
+		const seed = resolveCardSeed(props) || props.appSlug || "passport";
+		const custom = Boolean(props.customAvatar && props.avatarUri);
+		const key = `${seed}|${skin.avatarStyle}|${custom ? "1" : "0"}|${props.avatarUri || ""}`;
+		if (key === lastAvatarKey && getCardEl()?.querySelector(".avatar-img")) {
+			return;
+		}
+		lastAvatarKey = key;
+
+		// Explicit custom avatar always wins (even when shuffling holo skins).
+		if (custom) {
+			++avatarReqSeq;
+			resolvedAvatarUri = props.avatarUri;
+			applyAvatarToDom(resolvedAvatarUri);
+			return;
+		}
+		if (typeof callbacks.resolveAvatar === "function") {
+			const seq = ++avatarReqSeq;
+			const result = callbacks.resolveAvatar(seed, skin.avatarStyle);
+			if (typeof result === "string") {
+				resolvedAvatarUri = result;
+				applyAvatarToDom(resolvedAvatarUri);
+			} else if (result && typeof result.then === "function") {
+				result
+					.then((uri) => {
+						if (destroyed || seq !== avatarReqSeq) return;
+						resolvedAvatarUri = typeof uri === "string" ? uri : "";
+						applyAvatarToDom(resolvedAvatarUri);
+					})
+					.catch(() => {});
+			}
+			return;
+		}
+		++avatarReqSeq;
+		resolvedAvatarUri = props.avatarUri || "";
+		applyAvatarToDom(resolvedAvatarUri);
+	}
+
+	function applyFlipA11y() {
+		const flipEl = getFlipEl();
+		const cardEl = getCardEl();
+		const backEl = getBackEl();
+		const isBack = !props.isPreview && flipped === "back";
+
+		if (flipEl) {
+			flipEl.dataset.passportFlip = isBack ? "back" : "front";
+		}
+		if (cardEl) {
+			if (isBack) {
+				cardEl.setAttribute("aria-hidden", "true");
+				cardEl.setAttribute("inert", "");
+			} else {
+				cardEl.removeAttribute("aria-hidden");
+				cardEl.removeAttribute("inert");
+			}
+		}
+		if (backEl) {
+			if (isBack) {
+				backEl.setAttribute("aria-hidden", "false");
+				backEl.removeAttribute("inert");
+			} else {
+				backEl.setAttribute("aria-hidden", "true");
+				backEl.setAttribute("inert", "");
+			}
+		}
+		host.querySelectorAll("[data-passport-flip-toggle]").forEach((btn) => {
+			btn.setAttribute("aria-pressed", isBack ? "true" : "false");
+		});
+	}
+
+	function applySkin(skin) {
+		const styleStr = cardStyleFor(skin);
+		const flipEl = getFlipEl();
+		const cardEl = getCardEl();
+		if (flipEl) flipEl.setAttribute("style", styleStr);
+		if (cardEl) {
+			cardEl.setAttribute("style", styleStr);
+			writePointerVars(mouseX, mouseY);
+			cardEl.style.setProperty("--hovered", isHovered ? "1" : "0");
+			cardEl.dataset.palette = skin.palette.name;
+			cardEl.dataset.holo = skin.choices.holo;
+			cardEl.dataset.frame = skin.choices.frame;
+			cardEl.dataset.texture = skin.choices.texture;
+			cardEl.dataset.type = skin.choices.type;
+			cardEl.dataset.avatar = skin.avatarStyle;
+		}
+	}
+
+	function applyTransientClasses() {
+		const flipEl = getFlipEl();
+		const cardEl = getCardEl();
+		if (flipEl) flipEl.classList.toggle("is-copied", isCopied);
+		if (cardEl) {
+			cardEl.classList.toggle("is-copied", isCopied);
+			cardEl.classList.toggle("is-squishing", isSquishing);
+			cardEl.classList.toggle("has-entered", hasEntered);
+			cardEl.classList.toggle("reduced-motion", reducedMotion);
+		}
+	}
+
+	function buildRenderArgs(skin) {
+		return {
+			identity: props.identity,
+			skin,
+			appName: props.appName || "SoftStack",
+			appSlug: props.appSlug || "",
+			isPreview: Boolean(props.isPreview),
+			avatarUri: resolvedAvatarUri || props.avatarUri || "",
+			customAvatar: Boolean(props.customAvatar),
+			qrImageUrl: props.isPreview ? "" : props.qrImageUrl || "",
+			termLabel: props.termLabel || "",
+			statusLabel: props.statusLabel || "",
+			stamps: mergedStamps(),
+			flipped: !props.isPreview && flipped === "back",
+			copied: isCopied,
+			squishing: isSquishing,
+			reducedMotion,
+		};
+	}
+
+	function patchInPlace(skin) {
+		const cardEl = getCardEl();
+		const flipEl = getFlipEl();
+		const needsFlipShell = !props.isPreview;
+		const hasFlipShell = Boolean(flipEl);
+
+		// Mode changed (preview <-> unlocked) or host is empty: render cleanly once.
+		if (!cardEl || needsFlipShell !== hasFlipShell) {
+			host.innerHTML = renderMembershipCard(buildRenderArgs(skin));
+			applySkin(skin);
+			applyFlipA11y();
+			applyTransientClasses();
+			requestAvatar(skin);
+			return;
+		}
+
+		// Scratch-diff individual slots so container nodes & CSS 3D state stay intact.
+		const scratch = document.createElement("div");
+		scratch.innerHTML = renderMembershipCard(buildRenderArgs(skin));
+		const nextCard = scratch.querySelector("[data-passport-card]");
+		const nextBack = scratch.querySelector("[data-passport-card-back]");
+
+		if (nextCard) {
+			cardEl.setAttribute("aria-label", nextCard.getAttribute("aria-label") || "");
+			cardEl.setAttribute("data-card-app", nextCard.getAttribute("data-card-app") || "");
+			cardEl.setAttribute("data-passport-name", nextCard.getAttribute("data-passport-name") || "");
+			cardEl.setAttribute("data-passport-phrase", nextCard.getAttribute("data-passport-phrase") || "");
+			cardEl.classList.toggle("is-placeholder", nextCard.classList.contains("is-placeholder"));
+			cardEl.classList.toggle("is-preview", nextCard.classList.contains("is-preview"));
+
+			const curHeadText = cardEl.querySelector(".passport-head-text");
+			const nextHeadText = nextCard.querySelector(".passport-head-text");
+			if (curHeadText && nextHeadText && curHeadText.innerHTML !== nextHeadText.innerHTML) {
+				curHeadText.innerHTML = nextHeadText.innerHTML;
+			}
+
+			// Patch avatar button disabled/title/reset without flickering existing <img>
+			const curAvatarChip = cardEl.querySelector(".avatar-chip");
+			const nextAvatarChip = nextCard.querySelector(".avatar-chip");
+			if (curAvatarChip && nextAvatarChip) {
+				curAvatarChip.disabled = nextAvatarChip.disabled;
+				curAvatarChip.setAttribute("title", nextAvatarChip.getAttribute("title") || "");
+				curAvatarChip.setAttribute("aria-label", nextAvatarChip.getAttribute("aria-label") || "");
+			}
+			const curReset = cardEl.querySelector(".avatar-reset");
+			const nextReset = nextCard.querySelector(".avatar-reset");
+			const avatarWrap = cardEl.querySelector(".avatar-chip-wrap");
+			if (avatarWrap) {
+				if (curReset && !nextReset) curReset.remove();
+				else if (!curReset && nextReset) avatarWrap.appendChild(nextReset);
+			}
+
+			const curMeta = cardEl.querySelector('[data-slot="meta"]');
+			const nextMeta = nextCard.querySelector('[data-slot="meta"]');
+			if (curMeta && nextMeta && curMeta.textContent !== nextMeta.textContent) {
+				curMeta.textContent = nextMeta.textContent;
+			}
+
+			const curPhrase = cardEl.querySelector('[data-slot="phrase"]');
+			const nextPhrase = nextCard.querySelector('[data-slot="phrase"]');
+			if (curPhrase && nextPhrase && curPhrase.textContent !== nextPhrase.textContent) {
+				curPhrase.textContent = nextPhrase.textContent;
+			}
+		}
+
+		const curBack = getBackEl();
+		if (curBack && nextBack) {
+			curBack.setAttribute("aria-label", nextBack.getAttribute("aria-label") || "");
+
+			for (const selector of [
+				".passport-back-eyebrow",
+				".passport-back-name",
+				'[data-slot="back-phrase"]',
+			]) {
+				const curNode = curBack.querySelector(selector);
+				const nextNode = nextBack.querySelector(selector);
+				if (curNode && nextNode && curNode.textContent !== nextNode.textContent) {
+					curNode.textContent = nextNode.textContent;
+				}
+			}
+
+			const curStamps = curBack.querySelector('[data-slot="stamps-wrap"]');
+			const nextStamps = nextBack.querySelector('[data-slot="stamps-wrap"]');
+			if (curStamps && nextStamps && curStamps.innerHTML !== nextStamps.innerHTML) {
+				curStamps.innerHTML = nextStamps.innerHTML;
+			}
+
+			const curQr = curBack.querySelector('[data-slot="back-qr"]');
+			const nextQr = nextBack.querySelector('[data-slot="back-qr"]');
+			if (curQr && nextQr) {
+				const curImg = curQr.querySelector("img");
+				const nextImg = nextQr.querySelector("img");
+				const curSrc = curImg?.getAttribute("src") || "";
+				const nextSrc = nextImg?.getAttribute("src") || "";
+				if (curSrc !== nextSrc || Boolean(curImg) !== Boolean(nextImg)) {
+					curQr.innerHTML = nextQr.innerHTML;
+				}
+			}
+		}
+
+		applySkin(skin);
+		applyFlipA11y();
+		applyTransientClasses();
+		requestAvatar(skin);
+	}
+
+	function flip(targetFace) {
+		if (props.isPreview) return "front";
+		const next =
+			targetFace === "front" || targetFace === "back"
+				? targetFace
+				: flipped === "back"
+					? "front"
+					: "back";
+		if (next === flipped) return flipped;
+		const hadFocus = Boolean(
+			typeof document !== "undefined" &&
+				document.activeElement &&
+				host.contains(document.activeElement),
+		);
+		hasEntered = true;
+		flipped = next;
+		if (flipped === "back") {
+			settleToCenter();
+		}
+		applyFlipA11y();
+		applyTransientClasses();
+		if (hadFocus) {
+			const visibleFace = flipped === "back" ? getBackEl() : getCardEl();
+			const nextFocusTarget = visibleFace?.querySelector("[data-passport-flip-toggle]");
+			nextFocusTarget?.focus?.({ preventScroll: true });
+		}
+		callbacks.onFlip?.(flipped);
+		return flipped;
+	}
+
+	function shuffleSkin() {
+		if (flipped === "back") return;
+		hasEntered = true;
+		shuffleSeed = (shuffleSeed + 1) % SHUFFLE_MODULO || 1;
+		const nextSkin = resolveSkin(props, shuffleSeed);
+		applySkin(nextSkin);
+		requestAvatar(nextSkin);
+
+		const cardEl = getCardEl();
+		if (squishTimer) clearTimeout(squishTimer);
+		if (isSquishing && cardEl) {
+			cardEl.classList.remove("is-squishing");
+			void cardEl.offsetWidth;
+		}
+		isSquishing = true;
+		applyTransientClasses();
+		squishTimer = setTimeout(() => {
+			isSquishing = false;
+			applyTransientClasses();
+		}, SQUISH_DURATION_MS);
+
+		callbacks.onShuffle?.({ skin: nextSkin, shuffleSeed, cardEl });
+	}
+
+	function setCopied(value) {
+		isCopied = Boolean(value);
+		applyTransientClasses();
+	}
+
+	async function triggerCopy() {
+		if (props.isPreview) return;
+		const phrase = String(props.identity?.phrase || "").trim();
+		if (!phrase) return;
+		let copiedOk = false;
+		if (typeof callbacks.onCopy === "function") {
+			const res = await callbacks.onCopy(phrase);
+			copiedOk = res !== false;
+		} else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+			try {
+				await navigator.clipboard.writeText(phrase);
+				copiedOk = true;
+			} catch {
+				copiedOk = false;
+			}
+		}
+		if (copiedOk && !destroyed) {
+			setCopied(true);
+			if (copyTimer) clearTimeout(copyTimer);
+			copyTimer = setTimeout(() => {
+				if (!destroyed) setCopied(false);
+			}, COPY_FLASH_MS);
+		}
+	}
+
+	function handleClick(e) {
+		const target = e.target;
+		if (!(target instanceof Element)) return;
+
+		if (target.closest(".avatar-reset")) {
+			e.stopPropagation();
+			callbacks.onAvatarReset?.();
+			return;
+		}
+		if (target.closest(".avatar-chip")) {
+			e.stopPropagation();
+			if (!props.isPreview) {
+				host.querySelector(".avatar-input")?.click();
+			}
+			return;
+		}
+		if (target.closest(".avatar-input")) return;
+
+		if (target.closest("[data-passport-flip-toggle]")) {
+			e.preventDefault();
+			e.stopPropagation();
+			flip();
+			return;
+		}
+		if (target.closest("[data-passport-copy]")) {
+			e.stopPropagation();
+			triggerCopy();
+			return;
+		}
+		if (target.closest("[data-passport-card-back]")) {
+			// Tapping empty back plate flips home; never shuffles skin from the back.
+			e.stopPropagation();
+			flip("front");
+			return;
+		}
+		if (target.closest("[data-passport-card]")) {
+			shuffleSkin();
+		}
+	}
+
+	function handleChange(e) {
+		const target = e.target;
+		if (!(target instanceof HTMLInputElement) || !target.matches(".avatar-input")) return;
+		const file = target.files?.[0];
+		target.value = "";
+		if (file) callbacks.onAvatarFile?.(file);
+	}
+
+	function handlePointerMove(e) {
+		if (reducedMotion || flipped === "back" || e.pointerType !== "mouse") return;
+		const cardEl = getCardEl();
+		if (!cardEl) return;
+		const rect = cardEl.getBoundingClientRect();
+		if (!rect.width || !rect.height) return;
+		schedulePointer(
+			((e.clientX - rect.left) / rect.width) * 100,
+			((e.clientY - rect.top) / rect.height) * 100,
+		);
+	}
+
+	function handlePointerEnter(e) {
+		if (reducedMotion || flipped === "back" || e.pointerType !== "mouse") return;
+		isHovered = true;
+		const cardEl = getCardEl();
+		if (cardEl) cardEl.style.setProperty("--hovered", "1");
+	}
+
+	function handlePointerLeave() {
+		settleToCenter();
+	}
+
+	function handleAnimationEnd(e) {
+		if (e.animationName === "passportReveal") {
+			hasEntered = true;
+			applyTransientClasses();
+		}
+	}
+
+	// Initial mount
+	const initialSkin = resolveSkin(props, shuffleSeed);
+	patchInPlace(initialSkin);
+	void requestStampBook();
+
+	if (reducedMotion) {
+		hasEntered = true;
+		applyTransientClasses();
+	} else {
+		enterTimer = setTimeout(() => {
+			if (!destroyed) {
+				hasEntered = true;
+				applyTransientClasses();
+			}
+		}, ENTER_SETTLE_MS);
+	}
+
+	host.addEventListener("click", handleClick);
+	host.addEventListener("change", handleChange);
+	host.addEventListener("pointermove", handlePointerMove);
+	host.addEventListener("pointerenter", handlePointerEnter);
+	host.addEventListener("pointerleave", handlePointerLeave);
+	host.addEventListener("animationend", handleAnimationEnd);
+
+	return {
+		update(nextProps = {}) {
+			if (destroyed) return;
+			const prevPreview = Boolean(props.isPreview);
+			const prevDisabled = Boolean(props.disableStampBook);
+			props = { ...props, ...nextProps };
+			const nextSeed = resolveCardSeed(props);
+			if (
+				nextSeed !== lastIdentitySeed ||
+				Boolean(props.isPreview) !== prevPreview ||
+				Boolean(props.disableStampBook) !== prevDisabled
+			) {
+				lastIdentitySeed = nextSeed;
+				shuffleSeed = 0;
+				syncedStamps = [];
+				if (props.isPreview) flipped = "front";
+				void requestStampBook();
+			}
+			if (typeof nextProps.avatarUri === "string") {
+				resolvedAvatarUri = nextProps.avatarUri;
+			}
+			const nextSkin = resolveSkin(props, shuffleSeed);
+			patchInPlace(nextSkin);
+		},
+		flip,
+		shuffleSkin,
+		setCopied,
+		getCardEl,
+		destroy() {
+			destroyed = true;
+			if (rafId !== null && typeof cancelAnimationFrame === "function") {
+				cancelAnimationFrame(rafId);
+				rafId = null;
+			}
+			if (enterTimer) clearTimeout(enterTimer);
+			if (squishTimer) clearTimeout(squishTimer);
+			if (copyTimer) clearTimeout(copyTimer);
+			host.removeEventListener("click", handleClick);
+			host.removeEventListener("change", handleChange);
+			host.removeEventListener("pointermove", handlePointerMove);
+			host.removeEventListener("pointerenter", handlePointerEnter);
+			host.removeEventListener("pointerleave", handlePointerLeave);
+			host.removeEventListener("animationend", handleAnimationEnd);
+		},
+	};
+}

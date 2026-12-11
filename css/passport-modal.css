@@ -1,0 +1,234 @@
+/* Slide-o-matic SoftStack Passport Modal — Soft Neo Toybrut */
+
+.som-passport-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.som-passport-modal.is-open {
+  display: flex;
+}
+
+.som-passport-modal__backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(30, 23, 20, 0.56);
+  backdrop-filter: blur(4px);
+}
+
+.som-passport-modal__dialog {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 410px;
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: #fffef7;
+  color: #1e1714;
+  border: 2.5px solid #1e1714;
+  border-radius: 24px;
+  box-shadow: 6px 6px 0 #1e1714;
+  padding: 1.35rem 1.25rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  outline: none;
+}
+
+.som-passport-modal__close {
+  position: absolute;
+  top: 0.95rem;
+  right: 0.95rem;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 2px solid #1e1714;
+  background: #ff9ff3;
+  color: #1e1714;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 #1e1714;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.som-passport-modal__close:hover {
+  transform: translateY(-1px);
+  box-shadow: 3px 3px 0 #1e1714;
+}
+
+.som-passport-modal__close:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 #1e1714;
+}
+
+.som-passport-modal__head {
+  padding-right: 2.6rem;
+}
+
+.som-passport-modal__title {
+  margin: 0;
+  font-size: 1.28rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #1e1714;
+}
+
+.som-passport-modal__lede {
+  margin: 0.35rem 0 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: rgba(30, 23, 20, 0.74);
+}
+
+.som-passport-modal__stage {
+  width: 100%;
+  max-width: 342px;
+  margin: 0 auto;
+}
+
+.som-passport-modal__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.som-passport-modal__panel[hidden] {
+  display: none;
+}
+
+.som-passport-modal__drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+
+.som-passport-modal__drawer[hidden] {
+  display: none;
+}
+
+.som-pass-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
+  border-radius: 12px;
+  border: 2px solid #1e1714;
+  background: #fbf1e4;
+  color: #1e1714;
+  font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, monospace;
+  font-size: 0.92rem;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+.som-pass-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  border: 2px solid #1e1714;
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.som-pass-btn--primary {
+  background: #ff9ff3;
+  color: #1e1714;
+  box-shadow: 3px 3px 0 #1e1714;
+}
+
+.som-pass-btn--secondary {
+  background: #fffef7;
+  color: #1e1714;
+  box-shadow: 2.5px 2.5px 0 #1e1714;
+}
+
+.som-pass-btn--danger {
+  background: #f5cec6;
+  color: #6b2014;
+  box-shadow: 2px 2px 0 #1e1714;
+}
+
+.som-pass-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.som-pass-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.som-pass-feedback,
+.som-pass-error {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #9f1239;
+}
+
+.som-pass-error[hidden] {
+  display: none;
+}
+
+.som-pass-tip {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: rgba(30, 23, 20, 0.64);
+  text-align: center;
+}
+
+.som-pass-unlink {
+  border-top: 1px solid rgba(30, 23, 20, 0.14);
+  padding-top: 0.55rem;
+  text-align: center;
+}
+
+.som-pass-link-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0.25rem 0.4rem;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: rgba(30, 23, 20, 0.62);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.som-pass-link-btn:hover {
+  color: #1e1714;
+}
+
+.som-pass-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  color: rgba(30, 23, 20, 0.78);
+}
+
+.som-pass-confirm[hidden] {
+  display: none;
+}
+
+.som-pass-confirm__btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.link-button.is-passport-linked {
+  color: #1e1714;
+  font-weight: 800;
+}

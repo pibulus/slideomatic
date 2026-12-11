@@ -115,6 +115,8 @@
 
     <link rel="stylesheet" href="css/variables.css" />
     <link rel="stylesheet" href="css/landing.css" />
+    <link rel="stylesheet" href="css/passport-card.css" />
+    <link rel="stylesheet" href="css/passport-modal.css" />
 		<script defer src="https://fleetcount.pibulus.deno.net/beacon.js" data-site="slideomatic.app"></script>
   </head>
   <body>
@@ -205,6 +207,7 @@
             <p class="deck-shelf__subtitle">Local drafts in this browser. Click a card to open, click a title to rename.</p>
           </div>
           <div class="deck-shelf__actions">
+            <button class="link-button" type="button" data-passport-open data-passport-badge>Passport sync</button>
             <button class="link-button" type="button" data-new-mode="upload">Import JSON</button>
             <button class="link-button" type="button" data-new-mode="paste">Paste JSON</button>
           </div>
@@ -252,6 +255,7 @@
           Made by <a href="https://github.com/pibulus" target="_blank" rel="noopener">Pablo</a> • with ❤️ and ☕ • Brunswick, Melbourne.
         </p>
         <div class="landing__footer-buttons">
+          <button class="link-button" type="button" data-passport-open>SoftStack Passport</button>
           <button class="link-button" type="button" data-about-open>More about this project</button>
           <a class="link-button" href="deck.html#slides=guide">Field guide</a>
           <a class="link-button" href="/collections">Deck collections</a>
@@ -292,6 +296,8 @@
     <script type="module">
       import { safeParse, deriveDeckName } from './modules/utils.js';
       import { validateSlides } from './modules/validation.js';
+      import { initSlideomaticPassport, schedulePassportDeckSync } from './modules/passport-modal.js';
+      import { recordDeckTombstone } from './modules/passport-vault.js';
 
       const DECK_STORAGE_PREFIX = 'slideomatic_deck_overrides:';
       const LAST_DECK_KEY = 'slideomatic:last-deck';
@@ -356,10 +362,12 @@
       bindUploadInput();
       bindPasteModal();
       bindAboutModal();
+      initSlideomaticPassport({ onDecksChanged: () => renderDeckShelf() });
 
-      // Keep shelf + resume bar fresh on back navigation (bfcache) or cross-tab edits
+      // Keep shelf + resume bar fresh on back navigation (bfcache), sync, or cross-tab edits
       window.addEventListener('pageshow', () => renderDeckShelf());
       window.addEventListener('storage', () => renderDeckShelf());
+      window.addEventListener('slideomatic:decks-synced', () => renderDeckShelf());
 
       function cleanupGuideCache() {
         try {
@@ -738,6 +746,8 @@
           if (getLastDeckId() === deck.id) {
             localStorage.removeItem(LAST_DECK_KEY);
           }
+          recordDeckTombstone(deck.id);
+          schedulePassportDeckSync();
           renderDeckShelf();
           showToast('Deck deleted', 'success');
         } catch (error) {

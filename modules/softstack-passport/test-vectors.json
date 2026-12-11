@@ -1,0 +1,64 @@
+{
+  "apps": [
+    "talktype",
+    "ziplist",
+    "qrbuddy",
+    "promapper",
+    "daysay",
+    "drshrink",
+    "slideomatic",
+    "arcade"
+  ],
+  "secret": "softstack-test-secret-32-chars-min!!",
+  "seed": "checkout-test-001",
+  "phrase": "umbra-scanner-amplify-cosmos",
+  "code": "SS-FA39-DE19-4608",
+  "vaultHash": "9c8320eb927e461d729522c52689ba6324e3a74dc55e51262ef7c2401adbe18f",
+  "cardSeed": "81d1897cabe6f12b6ffc097e85b29f45114561af343752699f8e635f2dfd2360",
+  "syncRoomId": "81d1897cabe6f12b6ffc097e85b29f45114561af343752699f8e635f2dfd2360",
+  "entropyBits": 48,
+  "wordCount": 4096,
+  "identity": {
+    "name": "Misty Ibis",
+    "phrase": "umbra-scanner-amplify-cosmos",
+    "memberId": "SS-FA39-DE19-4608",
+    "initials": "MI",
+    "bg": "fde68a",
+    "shape": "e6adc5"
+  },
+  "card": {
+    "skin": "shuffle",
+    "palette": "Spearmint",
+    "choices": {
+      "holo": "pearl",
+      "frame": "chunky",
+      "texture": "scanlines",
+      "type": "airy",
+      "avatar": "funEmoji"
+    }
+  },
+  "preview": {
+    "phrase": "pastel-gecko-hums-softly",
+    "seed": "e7c57b2751d470a8967097799ef7e0b7909a960e9f8b8e1a838cbb7dfcd227a5",
+    "name": "Pastel Gecko",
+    "palette": "Mango",
+    "choices": {
+      "holo": "rainbow",
+      "frame": "chunky",
+      "texture": "none",
+      "type": "mono",
+      "avatar": "funEmoji"
+    }
+  },
+  "longest": {
+    "phrase": "canyonside-cavernside-cellarside-cornerside",
+    "seed": "7a738a3ac10b637463a164c5eafb31cc69c09f65997a0fdd6d08db79309e46c5",
+    "name": "Tidy Meerkat"
+  },
+  "legacy": {
+    "code": "SS-03D2-9722-1310",
+    "vaultHash": "38fd730966eb59a53bd9fc5957ba30496c3672c98eb123d2aaa8a7e6e8f8931c",
+    "name": "Glitch Walrus",
+    "phrase": "glitch-walrus-ripples-harbourside"
+  }
+}
