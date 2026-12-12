@@ -2,13 +2,11 @@
 // Slide-o-matic Passport Modal & Background Sync Controller
 // ═══════════════════════════════════════════════════════════════════════════
 // Canonical SoftStack Passport v2 modal:
-// - Zero-QR holo preview specimen when unlinked
-// - Mint free 4-word Passport or link existing 4-word SoftStack passkey
+// - Zero-QR holo preview specimen when unlinked (paid-gate pattern + "I have a passkey")
 // - 3D-flippable card with live Cross-App Visa Stamp Book + encrypted Deck Vault sync
 
 import {
   mountPassportCard,
-  generatePassphrase,
   parseFourWordPasskey,
   cardSeedFor,
   generateMemberIdentity,
@@ -151,7 +149,7 @@ function buildCardProps(phrase, qrImageUrl) {
     appName: 'Slide-o-matic',
     appSlug: 'slideomatic',
     isPreview: false,
-    termLabel: 'FREE VAULT',
+    termLabel: 'PASSPORT',
     statusLabel: formatMintedSyncLabel(),
     stamps: ['slideomatic'],
     avatarUri: customAvatarUri || '',
@@ -211,6 +209,7 @@ function renderPassportCard() {
 function renderModalBody() {
   if (!modalEl) return;
   const phrase = readStoredPhrase();
+  const perksEl = modalEl.querySelector('#som-passport-perks');
   const unlinkedEl = modalEl.querySelector('#som-passport-unlinked');
   const linkedEl = modalEl.querySelector('#som-passport-linked');
   const errorEl = modalEl.querySelector('#som-passport-error');
@@ -218,6 +217,7 @@ function renderModalBody() {
   const unlinkTrigger = modalEl.querySelector('#som-passport-unlink-btn');
   const unlinkConfirmRow = modalEl.querySelector('#som-passport-unlink-confirm');
 
+  if (perksEl) perksEl.hidden = Boolean(phrase);
   if (unlinkedEl) unlinkedEl.hidden = Boolean(phrase);
   if (linkedEl) linkedEl.hidden = !phrase;
   if (errorEl) {
@@ -285,19 +285,20 @@ function ensureModalDom() {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
       <div class="som-passport-modal__head">
-        <h2 class="som-passport-modal__title" id="som-passport-title">SoftStack Passport</h2>
-        <p class="som-passport-modal__lede">
-          Zero logins, zero snooping. Four words encrypt your Saved Decks across browsers and collect your Slide-o-matic Visa Stamp.
-        </p>
+        <h2 class="som-passport-modal__title" id="som-passport-title">Slide-o-matic Passport</h2>
+        <ul class="som-passport-modal__perks" id="som-passport-perks">
+          <li>Sync Saved Decks across devices</li>
+          <li>Permanent share links &amp; custom slugs</li>
+          <li>Voice-to-slide &amp; custom theme tools</li>
+        </ul>
       </div>
       <div class="som-passport-modal__stage" id="som-passport-stage"></div>
 
       <div class="som-passport-modal__panel" id="som-passport-unlinked">
-        <button type="button" class="som-pass-btn som-pass-btn--primary" id="som-passport-mint-btn">
-          Mint free 4-word Passport
-        </button>
-        <button type="button" class="som-pass-btn som-pass-btn--secondary" id="som-passport-link-toggle">
-          Have a 4-word Passport?
+        <p class="som-pass-soon">Checkout opens soon</p>
+        <p class="som-pass-price">A$29 a year &middot; no subscription</p>
+        <button type="button" class="som-pass-link-btn som-pass-redeem-btn" id="som-passport-link-toggle">
+          I have a passkey
         </button>
         <form class="som-passport-modal__drawer" id="som-passport-link-form" hidden>
           <input
@@ -308,7 +309,7 @@ function ensureModalDom() {
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
-            aria-label="4-word SoftStack Passport"
+            aria-label="4-word Passport passkey"
           />
           <button type="submit" class="som-pass-btn som-pass-btn--primary">Link Passport</button>
           <p class="som-pass-feedback" id="som-passport-link-feedback" role="status" aria-live="polite"></p>
@@ -320,7 +321,6 @@ function ensureModalDom() {
         <div class="som-pass-actions">
           <button type="button" class="som-pass-btn som-pass-btn--primary" id="som-passport-sync-btn">Sync now</button>
         </div>
-        <p class="som-pass-tip">Flip the card (QR ↻) to scan on another device, or tap the face to shuffle finishes.</p>
         <div class="som-pass-unlink">
           <button type="button" class="som-pass-link-btn" id="som-passport-unlink-btn">Unlink this device</button>
           <div class="som-pass-confirm" id="som-passport-unlink-confirm" hidden>
@@ -340,17 +340,6 @@ function ensureModalDom() {
 
   modalEl.querySelectorAll('[data-passport-close]').forEach((el) => {
     el.addEventListener('click', closePassportModal);
-  });
-
-  modalEl.querySelector('#som-passport-mint-btn')?.addEventListener('click', async () => {
-    const phrase = generatePassphrase();
-    saveStoredPhrase(phrase);
-    cachedQrPhrase = '';
-    cachedQrUrl = '';
-    lastSyncError = '';
-    confirmUnlink = false;
-    renderModalBody();
-    await runPassportSync();
   });
 
   const linkToggle = modalEl.querySelector('#som-passport-link-toggle');

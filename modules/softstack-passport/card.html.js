@@ -240,7 +240,6 @@ export function renderMembershipCard({
 
 	const back = `<div class="passport-card-back" role="group" aria-label="${escapeHtml(appName)} passport back with pairing QR and passkey"${backHiddenAttrs} data-passport-card-back>
 		<span class="passport-back-stripe" aria-hidden="true"></span>
-		<span class="passport-back-barcode" aria-hidden="true"></span>
 		<div class="passport-back-copy">
 			<span class="passport-back-eyebrow">${escapeHtml(appName)} Passport</span>
 			<span class="passport-back-name">${escapeHtml(name)}</span>
@@ -249,14 +248,15 @@ export function renderMembershipCard({
 				<span data-slot="back-phrase">${escapeHtml(displayPhrase)}</span>
 				<span class="passport-back-copied" aria-live="polite">Copied</span>
 			</button>
-			<div class="passport-back-footer">
-				<div class="passport-back-stamps-slot" data-slot="stamps-wrap">${stampsMarkup}</div>
-				<button type="button" class="passport-back-btn" data-passport-flip-toggle aria-label="Flip back to passport front" aria-pressed="${
-					isFlipped ? "true" : "false"
-				}">Front ↻</button>
-			</div>
+			<div class="passport-back-stamps-slot" data-slot="stamps-wrap">${stampsMarkup}</div>
+			<span class="passport-back-barcode" aria-hidden="true"></span>
 		</div>
-		<div class="passport-back-qr" data-slot="back-qr">${backQr}</div>
+		<div class="passport-back-side">
+			<div class="passport-back-qr" data-slot="back-qr">${backQr}</div>
+			<button type="button" class="passport-back-btn" data-passport-flip-toggle aria-label="Flip back to passport front" aria-pressed="${
+				isFlipped ? "true" : "false"
+			}"><span class="passport-flip-btn__text">Front</span><span class="passport-flip-btn__glyph" aria-hidden="true">↻</span></button>
+		</div>
 	</div>`;
 
 	return `<div class="passport-flip${copied ? " is-copied" : ""}" data-passport-flip="${
