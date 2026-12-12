@@ -25,6 +25,10 @@ const SHUFFLE_MODULO = 50;
 const DEFAULT_STAMPBOOK_URL = "https://vault.talktype.app/stamps";
 const FLEET_STAMPBOOK_HOST_RE =
 	/(?:^|\.)(?:talktype|ziplist|daysay|drshrink|qrbuddy|promapper|slideomatic|madebypablo)\.app$|(?:^|\.)quickcat\.club$/i;
+const STAMPBOOK_PBKDF2_ITERATIONS = 100_000;
+const STAMPBOOK_SALT = "softstack-stampbook-v2:";
+const STAMPBOOK_TTL_MS = 5 * 60 * 1000;
+const STAMPBOOK_TIMEOUT_MS = 8_000;
 const CANONICAL_STAMP_SLUGS = new Set([
 	"talktype",
 	"ziplist",
@@ -36,12 +40,26 @@ const CANONICAL_STAMP_SLUGS = new Set([
 	"arcade",
 ]);
 const STAMPBOOK_CACHE = new Map();
-const STAMPBOOK_SYNCED = new Set();
+const STAMPBOOK_SYNCED_AT = new Map();
+
+function isAllowedStampBookUrl(raw) {
+	try {
+		const parsed = new URL(raw);
+		const isLocal = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+		if (isLocal && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+			return true;
+		}
+		return parsed.protocol === "https:" && FLEET_STAMPBOOK_HOST_RE.test(parsed.hostname);
+	} catch {
+		return false;
+	}
+}
 
 function resolveStampBookUrl(props) {
 	if (props.disableStampBook) return "";
 	if (typeof props.stampBookUrl === "string" && props.stampBookUrl.trim()) {
-		return props.stampBookUrl.trim().replace(/\/+$/, "");
+		const custom = props.stampBookUrl.trim().replace(/\/+$/, "");
+		return isAllowedStampBookUrl(custom) ? custom : "";
 	}
 	if (
 		typeof window === "undefined" ||
@@ -58,8 +76,25 @@ async function stampBookKeyFor(phrase) {
 	if (typeof crypto === "undefined" || !crypto.subtle || typeof TextEncoder === "undefined") {
 		return "";
 	}
-	const bytes = new TextEncoder().encode(`softstack-stampbook-v1:${phrase}`);
-	const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+	const enc = new TextEncoder();
+	const baseKey = await crypto.subtle.importKey(
+		"raw",
+		enc.encode(phrase),
+		"PBKDF2",
+		false,
+		["deriveBits"],
+	);
+	const bits = await crypto.subtle.deriveBits(
+		{
+			name: "PBKDF2",
+			salt: enc.encode(STAMPBOOK_SALT),
+			iterations: STAMPBOOK_PBKDF2_ITERATIONS,
+			hash: "SHA-256",
+		},
+		baseKey,
+		256,
+	);
+	const digest = new Uint8Array(bits);
 	let hex = "";
 	for (let i = 0; i < digest.length; i++) {
 		hex += digest[i].toString(16).padStart(2, "0");
@@ -168,7 +203,34 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	let lastAvatarKey = "";
 	let resolvedAvatarUri = props.avatarUri || "";
 	let stampReqSeq = 0;
+	let stampAbortController = null;
 	let syncedStamps = [];
+	let syncedStampKey = "";
+
+	function computeStampSig(p) {
+		const slug = String(p.appSlug || "").trim().toLowerCase();
+		const list = Array.isArray(p.stamps)
+			? p.stamps
+					.map((s) => (typeof s === "string" ? s.trim().toLowerCase() : ""))
+					.filter(Boolean)
+					.sort()
+					.join(",")
+			: "";
+		return `${p.identity?.phrase || ""}|${slug}|${list}|${p.stampBookUrl || ""}`;
+	}
+	let lastStampSig = computeStampSig(props);
+
+	function cancelStampRequest() {
+		stampReqSeq += 1;
+		if (stampAbortController) {
+			try {
+				stampAbortController.abort();
+			} catch {
+				// ignore
+			}
+			stampAbortController = null;
+		}
+	}
 
 	function mergedStamps() {
 		const out = [];
@@ -189,22 +251,25 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		return out;
 	}
 
-	function applySyncedStamps(nextList) {
+	function applySyncedStamps(nextList, key) {
+		if (destroyed || props.isPreview || props.disableStampBook) return;
 		const prev = mergedStamps().join(",");
 		syncedStamps = Array.isArray(nextList) ? nextList : [];
+		syncedStampKey = key || "";
 		const after = mergedStamps().join(",");
-		if (after !== prev && !destroyed && !props.isPreview) {
+		if (after !== prev) {
 			patchInPlace(resolveSkin(props, shuffleSeed));
 		}
 	}
 
 	async function requestStampBook() {
+		cancelStampRequest();
+		const seq = stampReqSeq;
 		if (destroyed || props.isPreview) return;
 		const baseUrl = resolveStampBookUrl(props);
 		if (!baseUrl) return;
 		const parsed = parseFourWordPasskey(props.identity?.phrase || "");
 		if (!parsed) return;
-		const seq = ++stampReqSeq;
 		const appSlug = String(props.appSlug || "").trim().toLowerCase();
 		const initialPropStamps = Array.isArray(props.stamps)
 			? props.stamps
@@ -214,27 +279,51 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		if (CANONICAL_STAMP_SLUGS.has(appSlug) && !initialPropStamps.includes(appSlug)) {
 			initialPropStamps.push(appSlug);
 		}
+		initialPropStamps.sort();
+		let timeoutId = null;
 		try {
 			const key = await stampBookKeyFor(parsed.phrase);
-			if (!key || destroyed || seq !== stampReqSeq) return;
+			if (!key || destroyed || seq !== stampReqSeq || props.isPreview || props.disableStampBook) {
+				return;
+			}
 			const cached = readCachedStamps(key);
-			if (cached.length) applySyncedStamps(cached);
+			if (cached.length) applySyncedStamps(cached, key);
 			const syncToken = `${key}|${initialPropStamps.join(",")}`;
-			if (STAMPBOOK_SYNCED.has(syncToken)) return;
+			const syncedAt = STAMPBOOK_SYNCED_AT.get(syncToken) || 0;
+			if (syncedAt && Date.now() - syncedAt < STAMPBOOK_TTL_MS) return;
 			const hasWrite = initialPropStamps.length > 0;
+			const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+			stampAbortController = abortCtrl;
+			if (abortCtrl) {
+				timeoutId = setTimeout(() => abortCtrl.abort(), STAMPBOOK_TIMEOUT_MS);
+			}
 			const res = await fetch(`${baseUrl}/${key}`, {
 				method: hasWrite ? "POST" : "GET",
 				headers: hasWrite ? { "Content-Type": "application/json" } : undefined,
 				body: hasWrite ? JSON.stringify({ apps: initialPropStamps }) : undefined,
+				signal: abortCtrl ? abortCtrl.signal : undefined,
 			});
-			if (!res.ok || destroyed || seq !== stampReqSeq) return;
+			if (!res.ok || destroyed || seq !== stampReqSeq || props.isPreview || props.disableStampBook) {
+				return;
+			}
 			const data = await res.json().catch(() => null);
-			if (destroyed || seq !== stampReqSeq || !Array.isArray(data?.stamps)) return;
-			STAMPBOOK_SYNCED.add(syncToken);
+			if (
+				destroyed ||
+				seq !== stampReqSeq ||
+				props.isPreview ||
+				props.disableStampBook ||
+				!Array.isArray(data?.stamps)
+			) {
+				return;
+			}
+			STAMPBOOK_SYNCED_AT.set(syncToken, Date.now());
 			const clean = writeCachedStamps(key, data.stamps);
-			applySyncedStamps(clean);
+			applySyncedStamps(clean, key);
 		} catch {
-			// Offline or blocked — silent fallback to local/JWT stamps.
+			// Offline, aborted, or blocked — silent fallback to local/JWT stamps.
+		} finally {
+			if (timeoutId) clearTimeout(timeoutId);
+			if (seq === stampReqSeq) stampAbortController = null;
 		}
 	}
 
@@ -748,15 +837,25 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 			const prevDisabled = Boolean(props.disableStampBook);
 			props = { ...props, ...nextProps };
 			const nextSeed = resolveCardSeed(props);
-			if (
+			const nextStampSig = computeStampSig(props);
+			const seedOrModeChanged =
 				nextSeed !== lastIdentitySeed ||
 				Boolean(props.isPreview) !== prevPreview ||
-				Boolean(props.disableStampBook) !== prevDisabled
-			) {
+				Boolean(props.disableStampBook) !== prevDisabled;
+			if (seedOrModeChanged) {
 				lastIdentitySeed = nextSeed;
 				shuffleSeed = 0;
 				syncedStamps = [];
+				syncedStampKey = "";
 				if (props.isPreview) flipped = "front";
+			}
+			if (seedOrModeChanged || nextStampSig !== lastStampSig) {
+				const prevPhrase = lastStampSig.split("|")[0];
+				lastStampSig = nextStampSig;
+				if (prevPhrase !== (props.identity?.phrase || "")) {
+					syncedStamps = [];
+					syncedStampKey = "";
+				}
 				void requestStampBook();
 			}
 			if (typeof nextProps.avatarUri === "string") {
@@ -771,6 +870,11 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		getCardEl,
 		destroy() {
 			destroyed = true;
+			cancelStampRequest();
+			if (syncedStampKey) {
+				STAMPBOOK_CACHE.delete(syncedStampKey);
+				syncedStampKey = "";
+			}
 			if (rafId !== null && typeof cancelAnimationFrame === "function") {
 				cancelAnimationFrame(rafId);
 				rafId = null;

@@ -23,7 +23,7 @@ import {
   syncDeckVault,
 } from '../modules/passport-vault.js';
 
-const EXPECTED_MANIFEST_SHA256 = 'e94bd9c86cf970bae685e4b96c83f9a93d2042c9fb4bb44fa111e4a6fa18cbcc';
+const EXPECTED_MANIFEST_SHA256 = 'ec1c4934245be7b8001412aaab544a81e39f6422e57037b585eb721c9e660f5b';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VENDORED_DIR = path.resolve(HERE, '../modules/softstack-passport');
