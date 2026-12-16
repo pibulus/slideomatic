@@ -7,7 +7,7 @@ import {
 } from './voice-modes.js';
 import { generateAIImage } from './image-ai.js';
 import { collectImagePaths } from './image-utils.js';
-import { trapFocus } from './utils.js';
+import { trapFocus, stripMarkdownForPrompt } from './utils.js';
 import { iconSvg } from './icons.js';
 import { showHudStatus, hideHudStatus, hideToastById } from './hud.js';
 
@@ -344,9 +344,14 @@ async function generateImagesForNewSlides(slidesData, firstSlideIndex) {
 
     const slide = allSlides[slideIndex];
     const imagePaths = collectImagePaths(slide);
-    const bodyText = Array.isArray(slide.body)
-      ? slide.body.filter((x) => typeof x === 'string').join(' ')
-      : (typeof slide.body === 'string' ? slide.body : '');
+    const bodyText = stripMarkdownForPrompt(
+      Array.isArray(slide.body)
+        ? slide.body
+            .map((x) => (typeof x === 'string' ? x : x?.text || x?.body || x?.title || ''))
+            .filter(Boolean)
+            .join(' ')
+        : (typeof slide.body === 'string' ? slide.body : '')
+    );
 
     for (let imgIdx = 0; imgIdx < imagePaths.length; imgIdx++) {
       const { image, frameIndex } = imagePaths[imgIdx];
@@ -356,7 +361,7 @@ async function generateImagesForNewSlides(slidesData, firstSlideIndex) {
           frameIndex: frameIndex ?? 0,
           imageIndex: imgIdx,
           image,
-          slideHeadline: slide.headline || slide.title || '',
+          slideHeadline: stripMarkdownForPrompt(slide.headline || slide.title || ''),
           slideBody: bodyText,
           slideType: slide.type || 'standard',
         });

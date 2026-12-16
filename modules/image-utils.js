@@ -1,6 +1,7 @@
 import { debug } from './constants.js';
 import { slides, slideElements, currentFrameIndex } from './state.js';
 import { getFrameAt, walkSlideImages } from './slide-frames.js';
+import { stripMarkdownForPrompt } from './utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Image Utilities Module (Single-Frame + Multi-Frame Safe)
@@ -19,14 +20,20 @@ export function extractSlideContext(placeholderElement) {
         : currentFrameIndex;
     const unit = getFrameAt(rawSlide, frameIndex) || rawSlide || {};
 
+    const rawHeadline = unit.headline || unit.title || rawSlide.headline || rawSlide.title || '';
+    const rawBody = Array.isArray(unit.body)
+        ? unit.body
+            .map((b) => (typeof b === 'string' ? b : b?.text || b?.body || b?.title || ''))
+            .filter(Boolean)
+            .join(' ')
+        : (unit.body || '');
+
     return {
         slideIndex,
         frameIndex,
         slide: unit,
-        headline: unit.headline || unit.title || rawSlide.headline || rawSlide.title || '',
-        body: Array.isArray(unit.body)
-            ? unit.body.map((b) => (typeof b === 'string' ? b : b?.text || b?.title || '')).join(' ')
-            : (unit.body || ''),
+        headline: stripMarkdownForPrompt(rawHeadline),
+        body: stripMarkdownForPrompt(rawBody),
         slideType: unit.type || 'standard',
     };
 }

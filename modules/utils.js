@@ -155,6 +155,48 @@ export function escapeRegExp(string) {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * Strip raw Markdown markup, link URLs, and slide callout markers to clean
+ * plain text before feeding slide copy into image/diagram generators or search.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function stripMarkdownForPrompt(value) {
+  if (value == null) return '';
+  let text = String(value);
+
+  // Markdown images: ![alt](url) -> alt
+  text = text.replace(/!\[([^\]]*)\]\((?:[^()\s]+|\([^()\s]*\))+(?:\s+["'][^"']*["'])?\)/g, '$1');
+  // Markdown links: [Label](https://...) -> Label (supports nested parens in URLs)
+  text = text.replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^()\s]*\))+(?:\s+["'][^"']*["'])?\)/g, '$1');
+  // Reference-style links: [Label][ref] -> Label
+  text = text.replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1');
+  // Strip bare URLs so image models never paint raw http(s):// strings into callouts
+  text = text.replace(/\bhttps?:\/\/[^\s<>)\]]+/gi, '');
+  // Strip fenced code delimiters and inline code backticks
+  text = text.replace(/```[a-zA-Z0-9_-]*\s*/g, ' ').replace(/`([^`]+)`/g, '$1');
+  // Strip emphasis / bold / strikethrough markers (run twice for nested **[text](url)**)
+  for (let pass = 0; pass < 2; pass += 1) {
+    text = text
+      .replace(/\*\*([^*]+?)\*\*/g, '$1')
+      .replace(/__([^_]+?)__/g, '$1')
+      .replace(/~~([^~]+?)~~/g, '$1')
+      .replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, '$1')
+      .replace(/(?<!\w)_([^_]+?)_(?!\w)/g, '$1');
+  }
+  // Strip HTML tags and line-level slide markers (# headings, callouts, bullets)
+  text = text
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*(?:!!|\?!|\?\?|>>)\s+/gm, '')
+    .replace(/^\s*[-•*]\s+/gm, '');
+
+  // Clean up empty parens left behind after bare-URL removal, e.g. "(https://...)"
+  text = text.replace(/\(\s*\)/g, '');
+
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 const FOCUSABLE_SELECTORS = [
   'a[href]',
   'area[href]',

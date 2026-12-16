@@ -6,6 +6,7 @@ import { replaceSlideAt } from './slide-actions.js';
 import { setActiveSlide } from './navigation.js';
 import { compressDataUrl } from './image-upload.js';
 import { openImageSearch } from './image-search-ui.js';
+import { stripMarkdownForPrompt } from './utils.js';
 import {
     extractSlideContext,
     updateSlideImage,
@@ -33,7 +34,9 @@ export async function askAIForImage(placeholderElement, imageConfig = {}) {
         return;
     }
 
-    const { headline, body, slideType, slideIndex, frameIndex } = context;
+    const { headline: rawHeadline, body: rawBody, slideType, slideIndex, frameIndex } = context;
+    const headline = stripMarkdownForPrompt(rawHeadline);
+    const body = stripMarkdownForPrompt(rawBody);
     const targetSlideIndex = imageConfig.slideIndex !== undefined ? imageConfig.slideIndex : slideIndex;
     const targetFrameIndex = imageConfig.frameIndex !== undefined ? imageConfig.frameIndex : (frameIndex ?? currentFrameIndex);
 
@@ -138,10 +141,12 @@ export async function generateAIImage(placeholderElement, imageConfig = {}) {
         return false;
     }
 
-    const { slideIndex, frameIndex, headline, body } = context;
+    const { slideIndex, frameIndex, headline: rawHeadline, body: rawBody } = context;
+    const headline = stripMarkdownForPrompt(rawHeadline);
+    const body = stripMarkdownForPrompt(rawBody);
     const targetSlideIndex = imageConfig.slideIndex !== undefined ? imageConfig.slideIndex : slideIndex;
     const targetFrameIndex = imageConfig.frameIndex !== undefined ? imageConfig.frameIndex : (frameIndex ?? currentFrameIndex);
-    const imageContext = imageConfig.alt || imageConfig.label || imageConfig.search || '';
+    const imageContext = stripMarkdownForPrompt(imageConfig.alt || imageConfig.label || imageConfig.search || '');
 
     const rootStyles = getComputedStyle(document.documentElement);
     const colorSurface = rootStyles.getPropertyValue('--color-surface').trim();
@@ -173,7 +178,7 @@ VISUAL LANGUAGE:
 - Fill the frame with STRUCTURE: intersecting lines, nodal points, flow arrows, concentric rings, grids, axes, measurement ticks, exploded views, cross-sections, or engineering callouts.
 - Include real GEOMETRY — circles, arcs, spirals, lattices, or orbital traces.
 - If the slide references numbers, show them AS DATA: small printed digits, tabulated columns, axis labels, or coordinate pairs.
-- Text and labels are welcome in a neat technical hand.
+- Text and labels are welcome in a neat technical hand. Never print raw Markdown syntax, square brackets, or URLs in callouts.
 
 STYLE:
 - Risograph print aesthetic: bold flat colour, visible grain, slight ink misregistration, screen-printed texture.
@@ -267,8 +272,8 @@ export async function generateGraphVisualization(slide = {}, options = {}) {
         ? `Palette reference: ${palette.join(', ')}.`
         : 'Palette reference: riso magenta, cyan, mustard, ink black.';
 
-    const headline = slide.title || slide.headline || slide.badge || 'Untitled Graph';
-    const description = slide.description || slide.summary || '';
+    const headline = stripMarkdownForPrompt(slide.title || slide.headline || slide.badge || 'Untitled Graph');
+    const description = stripMarkdownForPrompt(slide.description || slide.summary || '');
     const slideFacts = summarizeSlideForGraph(slide);
 
     const prompt = `
@@ -286,6 +291,7 @@ Build a REAL chart, not an abstract mood piece. Choose the form that actually fi
 - Label the series, units, and key data points.
 - Plot any named numbers accurately.
 - Add small annotations, callout lines, and a legend where they help.
+- Never print raw Markdown syntax, square brackets, or URLs inside the chart.
 - Fill the frame cleanly.
 
 Style: chunky ink lines, halftone fills, visible grain, vivid fluorescent riso inks. Technical, ordered — an observatory plate crossed with a modern data page. Include the title within the graphic. Avoid realistic photos and UI chrome. Output only an image.
@@ -321,31 +327,47 @@ Style: chunky ink lines, halftone fills, visible grain, vivid fluorescent riso i
 
     return {
         ...compressed,
-        alt: slide.description || slide.title || slide.headline || 'Generated chart',
+        alt: stripMarkdownForPrompt(slide.description || slide.title || slide.headline || '') || 'Generated chart',
         orientation: 'landscape',
     };
 }
 
-function summarizeSlideForGraph(slide) {
+function sanitizeValueForPrompt(value) {
+    if (typeof value === 'string') return stripMarkdownForPrompt(value);
+    if (Array.isArray(value)) return value.map(sanitizeValueForPrompt);
+    if (value && typeof value === 'object') {
+        const cleaned = {};
+        Object.entries(value).forEach(([k, v]) => {
+            cleaned[k] = sanitizeValueForPrompt(v);
+        });
+        return cleaned;
+    }
+    return value;
+}
+
+export function summarizeSlideForGraph(slide) {
     if (!slide || typeof slide !== 'object') return 'No structured data provided.';
     const lines = [];
     const textKeys = ['headline', 'subtitle', 'description', 'notes', 'goal', 'audience'];
     textKeys.forEach((key) => {
-        if (slide[key]) lines.push(`${key}: ${truncateText(slide[key])}`);
+        if (slide[key]) {
+            const clean = stripMarkdownForPrompt(slide[key]);
+            if (clean) lines.push(`${key}: ${truncateText(clean)}`);
+        }
     });
 
     const listKeys = ['metrics', 'points', 'items', 'pillars', 'data', 'values', 'stats'];
     listKeys.forEach((key) => {
         const value = slide[key];
         if (Array.isArray(value) && value.length) {
-            const formatted = value.slice(0, 6).map((item) => formatDataPoint(item)).join(' | ');
-            lines.push(`${key}: ${formatted}`);
+            const formatted = value.slice(0, 6).map((item) => formatDataPoint(item)).filter(Boolean).join(' | ');
+            if (formatted) lines.push(`${key}: ${formatted}`);
         } else if (value && typeof value === 'object') {
-            lines.push(`${key}: ${safeJson(value)}`);
+            lines.push(`${key}: ${safeJson(sanitizeValueForPrompt(value))}`);
         }
     });
 
-    if (slide.comparison) lines.push(`comparison: ${safeJson(slide.comparison)}`);
+    if (slide.comparison) lines.push(`comparison: ${safeJson(sanitizeValueForPrompt(slide.comparison))}`);
 
     if (!lines.length) {
         return 'No explicit data list. Create a conceptual infographic based on the description.';
@@ -354,12 +376,12 @@ function summarizeSlideForGraph(slide) {
 }
 
 function formatDataPoint(item) {
-    if (typeof item === 'string') return truncateText(item, 80);
-    if (!item || typeof item !== 'object') return truncateText(String(item), 80);
-    if (item.label && item.value) return `${item.label}: ${item.value}`;
-    if (item.title && item.value) return `${item.title}: ${item.value}`;
-    if (item.name && item.percent) return `${item.name} ${item.percent}`;
-    return truncateText(JSON.stringify(item), 80);
+    if (typeof item === 'string') return truncateText(stripMarkdownForPrompt(item), 80);
+    if (!item || typeof item !== 'object') return truncateText(stripMarkdownForPrompt(String(item)), 80);
+    if (item.label && item.value) return `${stripMarkdownForPrompt(item.label)}: ${stripMarkdownForPrompt(item.value)}`;
+    if (item.title && item.value) return `${stripMarkdownForPrompt(item.title)}: ${stripMarkdownForPrompt(item.value)}`;
+    if (item.name && item.percent) return `${stripMarkdownForPrompt(item.name)} ${stripMarkdownForPrompt(item.percent)}`;
+    return truncateText(JSON.stringify(sanitizeValueForPrompt(item)), 80);
 }
 
 function truncateText(text, length = 140) {

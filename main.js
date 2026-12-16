@@ -1019,9 +1019,14 @@ function initHudControls() {
     }
   };
 
+  const syncBodyHudState = () => {
+    document.body.dataset.hud = hud.dataset.hidden === 'true' ? 'hidden' : 'visible';
+  };
+
   const hideHud = () => {
     if (!autoHideQuery.matches) return;
     hud.dataset.hidden = 'true';
+    syncBodyHudState();
   };
 
   const scheduleHide = () => {
@@ -1033,6 +1038,7 @@ function initHudControls() {
   const revealHud = () => {
     if (manuallyHidden) return;
     hud.dataset.hidden = 'false';
+    syncBodyHudState();
     if (!autoHideQuery.matches) return;
     clearTimeout(hideTimeout);
     hideTimeout = setTimeout(hideHud, HIDE_DELAY);
@@ -1042,6 +1048,7 @@ function initHudControls() {
     manuallyHidden = !manuallyHidden;
     clearTimeout(hideTimeout);
     hud.dataset.hidden = manuallyHidden ? 'true' : 'false';
+    syncBodyHudState();
     setRadioDockHidden(manuallyHidden);
     document.getElementById('voice-fab')?.setAttribute('data-hidden', manuallyHidden ? 'true' : 'false');
     syncRestorePill();
@@ -1169,6 +1176,7 @@ function initHudControls() {
     if (manuallyHidden) return;
     clearTimeout(hideTimeout);
     hud.dataset.hidden = 'false';
+    syncBodyHudState();
     if (autoHideQuery.matches) scheduleHide();
   };
   if (typeof autoHideQuery.addEventListener === 'function') {
@@ -1180,6 +1188,7 @@ function initHudControls() {
   hud.addEventListener('mouseenter', () => {
     if (manuallyHidden || !autoHideQuery.matches) return;
     hud.dataset.hidden = 'false';
+    syncBodyHudState();
     clearTimeout(hideTimeout);
   });
 
@@ -1190,6 +1199,7 @@ function initHudControls() {
     revealHud();
   } else {
     hud.dataset.hidden = 'false';
+    syncBodyHudState();
   }
 }
 

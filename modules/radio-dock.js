@@ -178,6 +178,7 @@ export function initRadioDock() {
   const setOpen = (open) => {
     panel.hidden = !open;
     hudRadioBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    document.body.classList.toggle('is-radio-dock-open', open);
   };
 
   // Click flicks the radio on/off (wired in wireControls); right-click or
@@ -240,5 +241,6 @@ export function setRadioDockHidden(hidden) {
   if (hidden) {
     const panel = document.getElementById('radio-dock-panel');
     if (panel) panel.hidden = true;
+    document.body.classList.remove('is-radio-dock-open');
   }
 }

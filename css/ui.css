@@ -907,7 +907,7 @@ body.is-drawer-open .voice-fab {
   appearance: none;
   border: var(--border-width) solid var(--color-ink);
   background: var(--color-accent);
-  color: var(--color-ink);
+  color: var(--color-accent-ink, var(--color-ink));
   font-family: var(--font-mono);
   font-size: 0.9rem;
   text-transform: uppercase;

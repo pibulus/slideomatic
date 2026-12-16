@@ -97,11 +97,11 @@ body[data-mode="overview"] .slide {
   cursor: pointer;
 
   /* Strip the heavy drop-shadows in overview mode to avoid multiplying
-     wireframe noise across 16+ cards. */
-  border: 2px solid rgba(var(--warm-black-rgb), 0.38);
+     wireframe noise across 16+ cards, while keeping full deck palette fidelity. */
+  border: 2px solid rgba(var(--warm-black-rgb), 0.45);
   border-radius: 10px;
-  box-shadow: none;
-  background: var(--warm-white);
+  box-shadow: 0 2px 6px rgba(var(--warm-black-rgb), 0.08);
+  background: var(--color-bg, var(--warm-white));
   /* The plaque lives above the card, so the card cannot clip its own
      overflow. The scaled content is exactly card-sized and clips itself.
      `contain: paint` (from the base slide rule) would clip the plaque, so
@@ -140,8 +140,11 @@ body[data-mode="overview"] .slide:hover {
 
 body[data-mode="overview"] .slide.is-active {
   border: 3px solid var(--ui-ink, #1e1714);
-  box-shadow: 0 8px 22px rgba(var(--warm-black-rgb), 0.18);
-  transform: translateY(-3px);
+  box-shadow:
+    0 0 0 3px var(--ui-surface, #fffef7),
+    0 0 0 6px var(--ui-ink, #1e1714),
+    0 12px 28px rgba(var(--warm-black-rgb), 0.24);
+  transform: translateY(-4px);
   z-index: 6;
 }
 
@@ -152,6 +155,13 @@ body[data-mode="overview"] .hud {
 /* Multi-frame slides in overview: render frame 0 as the thumbnail with a subtle stacked card shadow */
 body[data-mode="overview"] .slide--multiframe {
   box-shadow: 4px 4px 0 var(--ui-panel, #fbf1e4), 6px 6px 0 rgba(var(--warm-black-rgb), 0.35);
+}
+
+body[data-mode="overview"] .slide--multiframe.is-active {
+  box-shadow:
+    0 0 0 3px var(--ui-surface, #fffef7),
+    0 0 0 6px var(--ui-ink, #1e1714),
+    0 12px 28px rgba(var(--warm-black-rgb), 0.24);
 }
 
 body[data-mode="overview"] .slide--multiframe .slide__frame-track {
@@ -182,8 +192,9 @@ body[data-mode="overview"] .slide:focus-visible {
   z-index: 6;
 }
 
-/* Scaled Slide Content — dim unselected slides here so the `.slide::before`
-   metadata plaque above the thumbnail stays crisp and high-contrast. */
+/* Scaled Slide Content — keep unselected cards near full ink contrast so
+   text-only slides read cleanly at a glance while the active double-border
+   and elevation carry selection hierarchy. */
 body[data-mode="overview"] .slide__content {
   position: absolute !important;
   top: 0 !important;
@@ -200,7 +211,7 @@ body[data-mode="overview"] .slide__content {
   border-radius: inherit;
   z-index: 1;
   pointer-events: none;
-  opacity: 0.42;
+  opacity: 0.92;
   transition: opacity 180ms ease;
 }
 

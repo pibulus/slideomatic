@@ -296,7 +296,7 @@ function ensureModalDom() {
 
       <div class="som-passport-modal__panel" id="som-passport-unlinked">
         <p class="som-pass-soon">Checkout opens soon</p>
-        <p class="som-pass-price">A$29 a year &middot; no subscription</p>
+        <p class="som-pass-price">A$29 one-year pass &middot; never auto-renews</p>
         <button type="button" class="som-pass-link-btn som-pass-redeem-btn" id="som-passport-link-toggle">
           I have a passkey
         </button>

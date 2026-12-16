@@ -49,6 +49,7 @@
   --ui-panel: #fbf1e4;
   --ui-control-bg: #f1e6d6;
   --ui-border: #1e1714;
+  --ui-focus-ring: #1e1714;
   --ui-font-sans: "Space Grotesk", "Inter", "SF Pro", -apple-system, system-ui, sans-serif;
   --ui-font-body: "Inter", "SF Pro", -apple-system, system-ui, sans-serif;
   --ui-font-mono: "JetBrains Mono", "Fira Code", "Roboto Mono", monospace;
@@ -70,6 +71,21 @@
   --color-accent: var(--riso-pink);
   --color-accent-secondary: var(--riso-blue);
   --color-accent-tertiary: var(--riso-yellow);
+
+  /* Contrast-guarded per-surface ink & rule tokens (updated by applyTheme) */
+  --color-surface-ink: var(--color-ink);
+  --color-surface-muted: var(--color-muted);
+  --color-surface-alt-ink: var(--color-ink);
+  --color-surface-alt-muted: var(--color-muted);
+  --color-accent-ink: var(--warm-black);
+  --color-rule: var(--color-surface);
+  --color-subhead: color-mix(in srgb, var(--color-surface) 40%, var(--color-ink));
+  --color-link-accent: var(--color-accent);
+  --photo-caption-ink: var(--color-surface-ink);
+  --image-caption-bg: var(--warm-white);
+  --image-caption-color: var(--warm-black);
+  --image-caption-border-color: var(--warm-black);
+  --image-caption-shadow: var(--shadow-sm);
 
   /* Typography */
   --font-sans: "Inter", "SF Pro", -apple-system, system-ui, sans-serif;

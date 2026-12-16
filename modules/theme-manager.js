@@ -231,6 +231,400 @@ async function loadTheme(themePath) {
   return normalizeThemeTokens(theme);
 }
 
+const DARK_INK = '#1e1714';
+const LIGHT_INK = '#fffef7';
+const BODY_CONTRAST_FLOOR = 4.5;
+const LARGE_CONTRAST_FLOOR = 3.0;
+
+function extractHexesFromCss(value = '') {
+  if (typeof value !== 'string') return [];
+  const matches = value.match(/#(?:[0-9a-f]{3}|[0-9a-f]{6})\b/gi) || [];
+  return matches.map((hex) => normalizeHex(hex)).filter(Boolean);
+}
+
+function normalizeHex(color) {
+  if (typeof color !== 'string') return null;
+  const trimmed = color.trim();
+  if (!trimmed.startsWith('#')) return null;
+  const raw = trimmed.slice(1);
+  if (raw.length === 3 && /^[0-9a-f]{3}$/i.test(raw)) {
+    return `#${raw.split('').map((c) => c + c).join('').toLowerCase()}`;
+  }
+  if (raw.length === 6 && /^[0-9a-f]{6}$/i.test(raw)) {
+    return `#${raw.toLowerCase()}`;
+  }
+  return null;
+}
+
+function parseRgba(color) {
+  if (!color || typeof color !== 'string') return null;
+  const trimmed = color.trim();
+  const hex = normalizeHex(trimmed);
+  if (hex) {
+    const value = Number.parseInt(hex.slice(1), 16);
+    return {
+      r: (value >> 16) & 255,
+      g: (value >> 8) & 255,
+      b: value & 255,
+      a: 1,
+    };
+  }
+
+  const rgbaMatch = trimmed.match(
+    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+%?))?\s*\)$/i
+  );
+  if (rgbaMatch) {
+    const r = Math.max(0, Math.min(255, Math.round(Number.parseFloat(rgbaMatch[1]))));
+    const g = Math.max(0, Math.min(255, Math.round(Number.parseFloat(rgbaMatch[2]))));
+    const b = Math.max(0, Math.min(255, Math.round(Number.parseFloat(rgbaMatch[3]))));
+    let a = 1;
+    if (rgbaMatch[4] !== undefined) {
+      a = rgbaMatch[4].endsWith('%')
+        ? Number.parseFloat(rgbaMatch[4]) / 100
+        : Number.parseFloat(rgbaMatch[4]);
+      a = Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1;
+    }
+    return { r, g, b, a };
+  }
+
+  if (colorParserContext) {
+    try {
+      colorParserContext.fillStyle = '#000';
+      colorParserContext.fillStyle = trimmed;
+      const computed = colorParserContext.fillStyle;
+      const hexComputed = normalizeHex(computed);
+      if (hexComputed) return parseRgba(hexComputed);
+      const match = computed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/i);
+      if (match) {
+        return {
+          r: Number.parseInt(match[1], 10),
+          g: Number.parseInt(match[2], 10),
+          b: Number.parseInt(match[3], 10),
+          a: match[4] !== undefined ? Number.parseFloat(match[4]) : 1,
+        };
+      }
+    } catch (error) {
+      console.warn('Unable to parse color value for contrast check:', color, error);
+    }
+  }
+
+  return null;
+}
+
+function rgbToHex({ r, g, b }) {
+  const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${[clampByte(r), clampByte(g), clampByte(b)]
+    .map((v) => v.toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+function compositeOver(fgColor, bgColor) {
+  const fg = parseRgba(fgColor);
+  const bg = parseRgba(bgColor);
+  if (!fg) return bg ? rgbToHex(bg) : null;
+  if (!bg || fg.a >= 0.999) return rgbToHex(fg);
+  const a = fg.a;
+  return rgbToHex({
+    r: fg.r * a + bg.r * (1 - a),
+    g: fg.g * a + bg.g * (1 - a),
+    b: fg.b * a + bg.b * (1 - a),
+  });
+}
+
+export function rgbToHsl(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) {
+      h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    } else if (max === gn) {
+      h = ((bn - rn) / d + 2) * 60;
+    } else {
+      h = ((rn - gn) / d + 4) * 60;
+    }
+  }
+
+  return { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+/**
+ * Resolve effective rendered slide canvas colors (compositing translucent
+ * `slide-bg` over `color-bg` and any `background-surface` backdrop stops).
+ */
+function resolveCanvasSamples(theme = {}) {
+  const baseBg = normalizeHex(theme['color-bg']) || '#fffbf3';
+  const slideBg = theme['slide-bg'] || baseBg;
+  const parsedSlide = parseRgba(slideBg);
+  if (!parsedSlide || parsedSlide.a >= 0.999) {
+    return [parsedSlide ? rgbToHex(parsedSlide) : baseBg];
+  }
+
+  const backdropStops = [baseBg];
+  const gradientHexes = extractHexesFromCss(theme['background-surface'] || '');
+  gradientHexes.forEach((hex) => {
+    if (!backdropStops.includes(hex)) backdropStops.push(hex);
+  });
+
+  // Also parse rgba(...) stops in radial/linear gradients
+  const rgbaMatches = String(theme['background-surface'] || '').match(/rgba?\([^)]+\)/gi) || [];
+  rgbaMatches.forEach((rgbaStr) => {
+    const compositedStop = compositeOver(rgbaStr, baseBg);
+    if (compositedStop && !backdropStops.includes(compositedStop)) {
+      backdropStops.push(compositedStop);
+    }
+  });
+
+  return backdropStops.map((stop) => compositeOver(slideBg, stop)).filter(Boolean);
+}
+
+function minContrastAcross(fgColor, backgrounds = []) {
+  const bgs = Array.isArray(backgrounds) ? backgrounds : [backgrounds];
+  let worst = Number.POSITIVE_INFINITY;
+  bgs.forEach((bg) => {
+    const ratio = checkContrast(fgColor, bg);
+    if (ratio != null && ratio < worst) worst = ratio;
+  });
+  return Number.isFinite(worst) ? worst : null;
+}
+
+/**
+ * Ensure a surface color + its foreground ink always meet WCAG contrast floor.
+ * If the surface falls into the mid-luminance WCAG dead zone (~0.181..0.217)
+ * where neither warm black nor warm cream reaches `minRatio`, minimally nudge
+ * HSL lightness along the chosen polarity until contrast passes.
+ */
+export function ensureSurfaceContrast(
+  surfaceColor,
+  {
+    minRatio = BODY_CONTRAST_FLOOR,
+    prefer = 'auto',
+    darkInk = DARK_INK,
+    lightInk = LIGHT_INK,
+  } = {}
+) {
+  const parsed = parseRgba(surfaceColor);
+  if (!parsed) {
+    return { background: surfaceColor, ink: darkInk, contrast: checkContrast(darkInk, '#fffef7') || 17 };
+  }
+  const initialHex = rgbToHex(parsed);
+  const cDark = checkContrast(darkInk, initialHex) || 0;
+  const cLight = checkContrast(lightInk, initialHex) || 0;
+
+  let useDarkInk;
+  if (prefer === 'dark-ink') {
+    useDarkInk = true;
+  } else if (prefer === 'light-ink') {
+    useDarkInk = false;
+  } else {
+    useDarkInk = cDark >= cLight;
+  }
+
+  const chosenInk = useDarkInk ? darkInk : lightInk;
+  const currentContrast = useDarkInk ? cDark : cLight;
+  if (currentContrast >= minRatio) {
+    return { background: initialHex, ink: chosenInk, contrast: currentContrast };
+  }
+
+  const { h, s, l } = rgbToHsl(parsed.r, parsed.g, parsed.b);
+  // Nudge lightness upward for dark ink, downward for light ink (minimum delta)
+  let low = useDarkInk ? l : 0;
+  let high = useDarkInk ? 100 : l;
+  let bestHex = initialHex;
+  let bestContrast = currentContrast;
+
+  for (let step = 0; step < 12; step += 1) {
+    const mid = (low + high) / 2;
+    const candidate = hslToHex(h, s, mid);
+    const ratio = checkContrast(chosenInk, candidate) || 0;
+    if (ratio >= minRatio) {
+      bestHex = candidate;
+      bestContrast = ratio;
+      if (useDarkInk) {
+        high = mid;
+      } else {
+        low = mid;
+      }
+    } else if (useDarkInk) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+
+  if (bestContrast < minRatio) {
+    // Fallback toward warm cream / near black if saturation prevented HSL convergence
+    bestHex = hslToHex(h, Math.min(s, 65), useDarkInk ? 90 : 16);
+    bestContrast = checkContrast(chosenInk, bestHex) || bestContrast;
+  }
+
+  return { background: bestHex, ink: chosenInk, contrast: bestContrast };
+}
+
+/**
+ * Ensure an ink token meets `minRatio` against one or more background samples.
+ * Preserves the candidate ink when it passes; otherwise blends toward the
+ * highest-contrast pole (`darkInk` or `lightInk`) until compliant.
+ */
+export function ensureInkContrast(
+  candidateInk,
+  backgrounds,
+  minRatio = BODY_CONTRAST_FLOOR,
+  { darkInk = DARK_INK, lightInk = LIGHT_INK } = {}
+) {
+  const bgs = Array.isArray(backgrounds) ? backgrounds : [backgrounds];
+  const candidateHex = parseRgba(candidateInk) ? rgbToHex(parseRgba(candidateInk)) : null;
+
+  if (candidateHex) {
+    const current = minContrastAcross(candidateHex, bgs);
+    if (current != null && current >= minRatio) {
+      return candidateHex;
+    }
+  }
+
+  const darkMin = minContrastAcross(darkInk, bgs) || 0;
+  const lightMin = minContrastAcross(lightInk, bgs) || 0;
+  const pole = darkMin >= lightMin ? darkInk : lightInk;
+
+  if (candidateHex) {
+    // Keep themed hue if a gentle mix toward the accessible pole crosses minRatio
+    const poleLum = relativeLuminance(parseRgba(pole));
+    const candLum = relativeLuminance(parseRgba(candidateHex));
+    const samePolarity = (poleLum < 0.2 && candLum < 0.45) || (poleLum > 0.7 && candLum > 0.35);
+    if (samePolarity) {
+      for (let t = 0.2; t <= 0.9; t += 0.1) {
+        const mixed = mixHexColors(candidateHex, pole, t);
+        const ratio = minContrastAcross(mixed, bgs) || 0;
+        if (ratio >= minRatio) return mixed;
+      }
+    }
+  }
+
+  return pole;
+}
+
+/**
+ * Ensure rules, borders, and accent underlines meet at least `minRatio` (3:1)
+ * against the background while preserving the accent hue whenever possible.
+ */
+export function ensureRuleContrast(candidateColor, backgrounds, minRatio = LARGE_CONTRAST_FLOOR, fallbackInk = null) {
+  const bgs = Array.isArray(backgrounds) ? backgrounds : [backgrounds];
+  const parsed = parseRgba(candidateColor);
+  const pole = fallbackInk || ensureInkContrast(DARK_INK, bgs, BODY_CONTRAST_FLOOR);
+  if (!parsed) return pole;
+
+  const hex = rgbToHex(parsed);
+  if ((minContrastAcross(hex, bgs) || 0) >= minRatio) {
+    return hex;
+  }
+
+  for (let t = 0.15; t <= 1.0; t += 0.1) {
+    const mixed = mixHexColors(hex, pole, Math.min(1, t));
+    if ((minContrastAcross(mixed, bgs) || 0) >= minRatio) {
+      return mixed;
+    }
+  }
+  return pole;
+}
+
+/**
+ * Enforce WCAG contrast guardrails on a generated or shuffled theme object.
+ * Guarantees:
+ * - Slide canvas (`color-bg` / `slide-bg` over `background-surface`) vs `color-ink` >= 4.5:1
+ * - `color-muted` vs slide canvas >= 4.5:1
+ * - `slide-border-color` vs slide canvas >= 3:1
+ * - `color-surface` (h1, pillar header, gallery photo frame) out of dead zone -> >= 4.5:1 ink
+ * - `color-surface-alt` (pillar card body) out of dead zone -> >= 4.5:1 ink
+ * - `badge-bg` / `badge-color` >= 4.5:1
+ * - `color-accent` out of dead zone -> >= 4.5:1 ink
+ */
+export function enforceThemeContrast(themeData, options = {}) {
+  const normalized = normalizeThemeTokens(themeData || {});
+  const result = { ...normalized };
+  const preferCanvasPolarity = options.preferCanvasPolarity || 'auto';
+
+  // 1. Ensure base canvas background is outside the WCAG dead zone
+  const bgCheck = ensureSurfaceContrast(result['color-bg'], {
+    minRatio: BODY_CONTRAST_FLOOR,
+    prefer: preferCanvasPolarity,
+  });
+  const bgChanged = bgCheck.background !== normalizeHex(result['color-bg']);
+  result['color-bg'] = bgCheck.background;
+
+  // Rebuild translucent slide-bg if color-bg was adjusted, and ensure slide-bg
+  // opacity is strong enough that vibrant backdrop gradients don't crush contrast
+  const parsedSlideBg = parseRgba(result['slide-bg']);
+  if (parsedSlideBg) {
+    const baseRgb = parseRgba(result['color-bg']);
+    const slideAlpha = parsedSlideBg.a;
+    if (bgChanged && baseRgb) {
+      result['slide-bg'] = hexToRgbaString(result['color-bg'], Math.max(slideAlpha, 0.86));
+    }
+  } else {
+    result['slide-bg'] = hexToRgbaString(result['color-bg'], 0.88);
+  }
+
+  // Check worst-case contrast across gradient backdrop stops; if translucent
+  // slide-bg lets a dark/bright gradient stop undercut 4.5:1, raise opacity up to 0.94
+  let canvasSamples = resolveCanvasSamples(result);
+  const targetInk = ensureInkContrast(result['color-ink'], [result['color-bg']], BODY_CONTRAST_FLOOR);
+  let worstCanvasContrast = minContrastAcross(targetInk, canvasSamples) || 0;
+  if (worstCanvasContrast < BODY_CONTRAST_FLOOR) {
+    for (const alpha of [0.88, 0.92, 0.95, 0.98, 1]) {
+      result['slide-bg'] = alpha >= 1 ? result['color-bg'] : hexToRgbaString(result['color-bg'], alpha);
+      canvasSamples = resolveCanvasSamples(result);
+      worstCanvasContrast = minContrastAcross(targetInk, canvasSamples) || 0;
+      if (worstCanvasContrast >= BODY_CONTRAST_FLOOR) break;
+    }
+  }
+
+  // 2. Lock canvas foreground ink, muted ink, and border to compliant ratios
+  result['color-ink'] = ensureInkContrast(result['color-ink'], canvasSamples, BODY_CONTRAST_FLOOR);
+  result['color-muted'] = ensureInkContrast(result['color-muted'], canvasSamples, BODY_CONTRAST_FLOOR);
+  result['slide-border-color'] = ensureRuleContrast(
+    result['slide-border-color'],
+    canvasSamples,
+    LARGE_CONTRAST_FLOOR,
+    result['color-ink']
+  );
+
+  // 3. Keep primary surface, alt surface, badge, and accent out of the WCAG dead zone
+  const surfaceCheck = ensureSurfaceContrast(result['color-surface'], {
+    minRatio: BODY_CONTRAST_FLOOR,
+  });
+  result['color-surface'] = surfaceCheck.background;
+
+  const surfaceAltCheck = ensureSurfaceContrast(result['color-surface-alt'], {
+    minRatio: BODY_CONTRAST_FLOOR,
+  });
+  result['color-surface-alt'] = surfaceAltCheck.background;
+
+  const accentCheck = ensureSurfaceContrast(result['color-accent'], {
+    minRatio: BODY_CONTRAST_FLOOR,
+  });
+  result['color-accent'] = accentCheck.background;
+
+  const badgeCheck = ensureSurfaceContrast(result['badge-bg'], {
+    minRatio: BODY_CONTRAST_FLOOR,
+  });
+  result['badge-bg'] = badgeCheck.background;
+  result['badge-color'] = ensureInkContrast(
+    result['badge-color'],
+    [result['badge-bg']],
+    BODY_CONTRAST_FLOOR
+  );
+
+  return result;
+}
+
 function applyTheme(themeData) {
   if (!themeData || typeof themeData !== 'object') return null;
   const normalized = normalizeThemeTokens(themeData);
@@ -274,6 +668,71 @@ function applyTheme(themeData) {
     }
   });
 
+  // Compute runtime contrast-safe tokens for canvas, cards, photo frames, rules,
+  // and links so every built-in, shuffled, shared, or custom theme stays legible.
+  const canvasSamples = resolveCanvasSamples(normalized);
+  const safeCanvasInk = ensureInkContrast(normalized['color-ink'], canvasSamples, BODY_CONTRAST_FLOOR);
+  const safeCanvasMuted = ensureInkContrast(normalized['color-muted'], canvasSamples, BODY_CONTRAST_FLOOR);
+  const safeBorder = ensureRuleContrast(normalized['slide-border-color'], canvasSamples, LARGE_CONTRAST_FLOOR, safeCanvasInk);
+  const safeBadgeInk = ensureInkContrast(normalized['badge-color'], [normalized['badge-bg']], BODY_CONTRAST_FLOOR);
+
+  root.style.setProperty('--color-ink', safeCanvasInk);
+  root.style.setProperty('--color-muted', safeCanvasMuted);
+  root.style.setProperty('--slide-border-color', safeBorder);
+  root.style.setProperty('--badge-color', safeBadgeInk);
+
+  const surfaceColor = normalized['color-surface'];
+  const surfaceAltColor = normalized['color-surface-alt'];
+  const accentColor = normalized['color-accent'];
+
+  const surfaceInk = ensureInkContrast(safeCanvasInk, [surfaceColor], BODY_CONTRAST_FLOOR);
+  const surfaceMutedCandidate = mixHexColors(
+    surfaceInk,
+    normalizeHex(surfaceColor) || surfaceInk,
+    0.22
+  );
+  const surfaceMuted = ensureInkContrast(surfaceMutedCandidate, [surfaceColor], BODY_CONTRAST_FLOOR);
+
+  const surfaceAltInk = ensureInkContrast(safeCanvasInk, [surfaceAltColor], BODY_CONTRAST_FLOOR);
+  const surfaceAltMutedCandidate = mixHexColors(
+    surfaceAltInk,
+    normalizeHex(surfaceAltColor) || surfaceAltInk,
+    0.22
+  );
+  const surfaceAltMuted = ensureInkContrast(surfaceAltMutedCandidate, [surfaceAltColor], BODY_CONTRAST_FLOOR);
+
+  const accentInk = ensureInkContrast(safeCanvasInk, [accentColor], BODY_CONTRAST_FLOOR);
+  const ruleColor = ensureRuleContrast(surfaceColor, canvasSamples, LARGE_CONTRAST_FLOOR, safeCanvasInk);
+  const subheadCandidate = normalizeHex(surfaceColor)
+    ? mixHexColors(normalizeHex(surfaceColor), safeCanvasInk, 0.6)
+    : safeCanvasInk;
+  const subheadColor = ensureInkContrast(subheadCandidate, canvasSamples, BODY_CONTRAST_FLOOR);
+  const linkAccent = ensureRuleContrast(accentColor, canvasSamples, LARGE_CONTRAST_FLOOR, safeCanvasInk);
+
+  root.style.setProperty('--color-surface-ink', surfaceInk);
+  root.style.setProperty('--color-surface-muted', surfaceMuted);
+  root.style.setProperty('--color-surface-alt-ink', surfaceAltInk);
+  root.style.setProperty('--color-surface-alt-muted', surfaceAltMuted);
+  root.style.setProperty('--color-accent-ink', accentInk);
+  root.style.setProperty('--color-rule', ruleColor);
+  root.style.setProperty('--color-subhead', subheadColor);
+  root.style.setProperty('--color-link-accent', linkAccent);
+  root.style.setProperty('--photo-caption-ink', surfaceInk);
+
+  // Full-bleed image slide caption strip defaults (always high contrast)
+  if (!normalized['image-caption-bg']) {
+    root.style.setProperty('--image-caption-bg', LIGHT_INK);
+  }
+  if (!normalized['image-caption-color']) {
+    root.style.setProperty('--image-caption-color', DARK_INK);
+  }
+  if (!normalized['image-caption-border-color']) {
+    root.style.setProperty('--image-caption-border-color', DARK_INK);
+  }
+  if (!normalized['image-caption-shadow']) {
+    root.style.setProperty('--image-caption-shadow', normalized['shadow-sm'] || '6px 6px 0 rgba(30, 23, 20, 0.25)');
+  }
+
   // Derive contrast-safe drawer accents from the active deck theme so drawer
   // headers, active tabs, and primary buttons feel native to the active deck
   // without ever sacrificing legibility on dark or neon themes.
@@ -287,46 +746,20 @@ function applyTheme(themeData) {
   root.style.setProperty('--drawer-header-tint', `color-mix(in srgb, ${surfaceSource} 22%, #fbf1e4)`);
   root.style.setProperty('--drawer-section-tint', `color-mix(in srgb, ${accentSource} 20%, #fbf1e4)`);
 
-  currentTheme = normalized;
-  return normalized;
+  currentTheme = {
+    ...normalized,
+    'color-ink': safeCanvasInk,
+    'color-muted': safeCanvasMuted,
+    'slide-border-color': safeBorder,
+    'badge-color': safeBadgeInk,
+  };
+  return currentTheme;
 }
 
 function toRgb(color) {
-  if (!color) return null;
-
-  if (typeof color === 'string' && color.startsWith('#')) {
-    const hex = color.slice(1);
-    const normalizedHex = hex.length === 3
-      ? hex.split('').map((char) => char + char).join('')
-      : hex;
-    if (normalizedHex.length !== 6) return null;
-    const value = Number.parseInt(normalizedHex, 16);
-    return {
-      r: (value >> 16) & 255,
-      g: (value >> 8) & 255,
-      b: value & 255,
-    };
-  }
-
-  if (colorParserContext) {
-    try {
-      colorParserContext.fillStyle = '#000';
-      colorParserContext.fillStyle = color;
-      const computed = colorParserContext.fillStyle;
-      const match = computed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
-      if (match) {
-        return {
-          r: Number.parseInt(match[1], 10),
-          g: Number.parseInt(match[2], 10),
-          b: Number.parseInt(match[3], 10),
-        };
-      }
-    } catch (error) {
-      console.warn('Unable to parse color value for contrast check:', color, error);
-    }
-  }
-
-  return null;
+  const parsed = parseRgba(color);
+  if (!parsed) return null;
+  return { r: parsed.r, g: parsed.g, b: parsed.b };
 }
 
 function relativeLuminance({ r, g, b }) {
@@ -453,5 +886,9 @@ export {
   setCurrentTheme,
   getCurrentThemePath,
   checkContrast,
+  relativeLuminance,
+  parseRgba,
+  compositeOver,
+  resolveCanvasSamples,
   normalizeThemeTokens,
 };

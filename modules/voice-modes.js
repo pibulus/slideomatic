@@ -654,6 +654,8 @@ HOUSE DESIGN RULES (a deck that breaks these reads as a document dump):
 - ONE idea per slide. If a slide needs two headlines, it is two slides.
 - Headline: seven words or fewer, no full stop, no "Introduction to" /
   "Overview of" filler. The badge already says where we are.
+- If a headline names an explicit count ("Two models", "Three moves",
+  "Four rules"), the pillar/item count MUST match that exact number.
 - Body: at most 4 short lines. Each line is one complete thought, roughly
   twelve words. Bullets ("- " prefix) only for true lists, prose otherwise.
 - If the material honestly needs more room than that, use the "scroll" type:

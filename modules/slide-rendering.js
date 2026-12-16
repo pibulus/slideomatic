@@ -3,6 +3,7 @@ import { autoLinkConfigs } from './state.js';
 import { slidesRoot } from './dom-refs.js';
 import { createImage, createImagePlaceholder, normalizeOrientation, generateGraphImage } from './image-render.js';
 import { escapeHtml } from './utils.js';
+import { getAccessibleTextColor } from './theme-manager.js';
 import { setActiveFrame } from './navigation.js';
 import { isMultiFrame, getFrameAt } from './slide-frames.js';
 
@@ -638,7 +639,11 @@ export function renderPillarsSlide(section, slide) {
 
     if (Array.isArray(slide.pillars)) {
         const wrapper = document.createElement('div');
+        const hasCardImages = slide.pillars.some((pillar) => Boolean(pillar?.image));
+        const allHaveTitles = slide.pillars.every((pillar) => Boolean(pillar?.title));
         wrapper.className = 'pillars';
+        if (hasCardImages) wrapper.classList.add('pillars--with-images');
+        if (!hasCardImages && allHaveTitles) wrapper.classList.add('pillars--aligned');
 
         slide.pillars.forEach((pillar) => {
             const card = document.createElement('article');
@@ -659,6 +664,9 @@ export function renderPillarsSlide(section, slide) {
                 card.appendChild(heading);
             }
 
+            const bodyWrap = document.createElement('div');
+            bodyWrap.className = 'pillar__body';
+
             const pillarCopy =
                 pillar.copy ??
                 pillar.text ??
@@ -672,10 +680,11 @@ export function renderPillarsSlide(section, slide) {
                     if (!line) return;
                     const text = document.createElement('p');
                     setRichContent(text, line);
-                    card.appendChild(text);
+                    bodyWrap.appendChild(text);
                 });
             }
 
+            card.appendChild(bodyWrap);
             wrapper.appendChild(card);
         });
 
@@ -1114,6 +1123,9 @@ export function createColorBlock(item, className = 'gallery__color') {
     const block = document.createElement('div');
     block.className = className;
     block.style.background = item.color;
+    if (item.color) {
+        block.style.color = getAccessibleTextColor(item.color);
+    }
     if (item.label) {
         block.textContent = item.label;
     }

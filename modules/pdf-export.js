@@ -116,7 +116,8 @@ function prepareClone(node) {
   node.style.overflow = 'visible';
   node.style.webkitMaskImage = 'none';
   node.style.maskImage = 'none';
-  node.classList.remove('is-active', 'is-leaving', 'is-scrollable');
+  node.style.setProperty('--hud-clearance', '0px');
+  node.classList.remove('is-active', 'is-active-frame', 'is-leaving', 'is-scrollable');
 
   // Remove interactive overlays not meant for static PDF pages
   node.querySelectorAll('.slide__frame-rail, .slide__frame-cue, .image-placeholder__magic-btn').forEach((el) => el.remove());
@@ -145,7 +146,8 @@ function buildExportPages(slideEls) {
       frameEls.forEach((frameEl, frameIdx) => {
         const wrapper = document.createElement('section');
         wrapper.className = frameEl.className.replace(/\bslide__frame\b/, 'slide');
-        if (slideEl.style.fontFamily) wrapper.style.fontFamily = slideEl.style.fontFamily;
+        const frameFont = frameEl.style.fontFamily || slideEl.style.fontFamily;
+        if (frameFont) wrapper.style.fontFamily = frameFont;
         if (pinnedBadge) {
           const badgeClone = pinnedBadge.cloneNode(true);
           badgeClone.classList.remove('badge--pinned');

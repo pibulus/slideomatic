@@ -19,6 +19,8 @@ import {
   applyAlpha,
   shiftHex,
   getAccessibleTextColor,
+  ensureSurfaceContrast,
+  enforceThemeContrast,
 } from './theme-manager.js';
 import { showHudStatus, hideHudStatus } from './hud.js';
 import { clamp } from './utils.js';
@@ -87,14 +89,18 @@ export function syncThemeSelectUI() {
   }
 }
 
+export function randomizeThemeForSource(baseSource = '', baseTheme = null) {
+  const activeTheme = normalizeThemeTokens(baseTheme || {});
+  const resolvedSource = resolveBaseThemePath(baseSource || '');
+  const randomizer = getThemeRandomizer(resolvedSource);
+  const randomizedTheme = randomizer(activeTheme, { baseSource: resolvedSource });
+  return enforceThemeContrast(randomizedTheme || activeTheme);
+}
+
 function generateRandomTheme() {
   const baseTheme = getCurrentTheme();
   const source = getCurrentThemePath();
-  const activeTheme = normalizeThemeTokens(baseTheme || {});
-  const baseSource = resolveBaseThemePath(source || '');
-  const randomizer = getThemeRandomizer(baseSource);
-  const randomizedTheme = randomizer(activeTheme, { baseSource });
-  return normalizeThemeTokens(randomizedTheme || activeTheme);
+  return randomizeThemeForSource(source || '', baseTheme);
 }
 
 function resolveBaseThemePath(source = '') {
@@ -152,16 +158,22 @@ function randomizeDefaultTheme(theme, context = {}) {
   const isDefaultBase = !context.baseSource || context.baseSource === 'theme.json';
   const isDark = isDefaultBase ? false : Math.random() < 0.25;
 
-  const colorBg = isDark
+  const colorBgRaw = isDark
     ? hslToHex(baseHue, clamp(22 + Math.random() * 12, 0, 100), clamp(14 + Math.random() * 10, 0, 100))
-    : hslToHex(baseHue, clamp(28 + Math.random() * 20, 0, 100), clamp(88 + Math.random() * 6, 0, 100));
+    : hslToHex(baseHue, clamp(24 + Math.random() * 18, 0, 100), clamp(88 + Math.random() * 6, 0, 100));
 
-  const colorInk = isDefaultBase ? '#1e1714' : getAccessibleTextColor(colorBg);
+  const bgGuard = ensureSurfaceContrast(colorBgRaw, {
+    prefer: isDark ? 'light-ink' : 'dark-ink',
+  });
+  const colorBg = bgGuard.background;
+  const colorInk = bgGuard.ink;
   const colorMuted =
     colorInk === '#1e1714' || colorInk === '#000000'
-      ? mixHexColors('#1e1714', '#555555', 0.55)
-      : mixHexColors('#fffef7', '#444444', 0.45);
-  const badgeTextColor = getAccessibleTextColor(palette.accent);
+      ? mixHexColors('#1e1714', '#555555', 0.45)
+      : mixHexColors('#fffef7', colorBg, 0.2);
+  const badgeGuard = ensureSurfaceContrast(palette.accent);
+  const badgeBg = badgeGuard.background;
+  const badgeTextColor = badgeGuard.ink;
 
   const borderCandidates = [
     theme['border-width'],
@@ -200,22 +212,22 @@ function randomizeDefaultTheme(theme, context = {}) {
   ].filter((set) => set.sm && set.md && set.lg && set.xl);
   const shadows = sample(shadowSets) || shadowSets[0];
 
-  const surfacePrimary = palette.primary;
-  const surfaceSecondary = palette.secondary;
-  const surfaceAccent = palette.accent;
+  const surfacePrimary = ensureSurfaceContrast(palette.primary).background;
+  const surfaceSecondary = ensureSurfaceContrast(palette.secondary).background;
+  const surfaceAccent = badgeBg;
 
-  return {
+  return enforceThemeContrast({
     ...theme,
     'color-bg': colorBg,
     'background-surface': `radial-gradient(circle at 18% 22%, ${applyAlpha(surfacePrimary, 0.55)}, transparent 60%), radial-gradient(circle at 78% 32%, ${applyAlpha(surfaceSecondary, 0.55)}, transparent 60%), radial-gradient(circle at 48% 74%, ${applyAlpha(surfaceAccent, 0.35)}, transparent 62%), ${colorBg}`,
-    'slide-bg': hexToRgbaString(colorBg, isDark ? 0.9 : 0.82),
+    'slide-bg': hexToRgbaString(colorBg, isDark ? 0.92 : 0.88),
     'slide-border-color': colorInk,
     'slide-border-width': borderWidth,
     'slide-shadow': shadows.md,
     'color-surface': surfacePrimary,
     'color-surface-alt': surfaceSecondary,
     'color-accent': surfaceAccent,
-    'badge-bg': surfaceAccent,
+    'badge-bg': badgeBg,
     'badge-color': badgeTextColor,
     'color-ink': colorInk,
     'color-muted': colorMuted,
@@ -224,7 +236,7 @@ function randomizeDefaultTheme(theme, context = {}) {
     'shadow-md': shadows.md,
     'shadow-lg': shadows.lg,
     'shadow-xl': shadows.xl,
-  };
+  });
 }
 
 // Maps the simple color palette the AI theme prompt returns ({primary,
@@ -245,14 +257,14 @@ export function themeFromAiPalette(colors = {}, baseTheme = {}) {
   const slideBg = hex(colors.surface, null);
   const colorMuted =
     colorInk === '#1e1714' || colorInk === '#000000' || colorInk.toLowerCase() === '#1b1b1b'
-      ? mixHexColors('#1e1714', '#555555', 0.55)
-      : mixHexColors(colorInk, colorBg, 0.4);
+      ? mixHexColors('#1e1714', '#555555', 0.45)
+      : mixHexColors(colorInk, colorBg, 0.25);
 
-  return {
+  return enforceThemeContrast({
     ...baseTheme,
     'color-bg': colorBg,
     'background-surface': `radial-gradient(circle at 18% 22%, ${applyAlpha(primary, 0.5)}, transparent 60%), radial-gradient(circle at 78% 32%, ${applyAlpha(secondary, 0.5)}, transparent 60%), radial-gradient(circle at 48% 74%, ${applyAlpha(accent, 0.35)}, transparent 62%), ${colorBg}`,
-    'slide-bg': slideBg ? hexToRgbaString(slideBg, 0.92) : hexToRgbaString(colorBg, 0.85),
+    'slide-bg': slideBg ? hexToRgbaString(slideBg, 0.92) : hexToRgbaString(colorBg, 0.88),
     'slide-border-color': colorInk,
     'color-surface': primary,
     'color-surface-alt': secondary,
@@ -261,23 +273,31 @@ export function themeFromAiPalette(colors = {}, baseTheme = {}) {
     'badge-color': getAccessibleTextColor(accent),
     'color-ink': colorInk,
     'color-muted': colorMuted,
-  };
+  });
 }
 
 function randomizeGameboyTheme(theme) {
   const baseHue = Math.floor(Math.random() * 360);
-  const light = hslToHex(baseHue, clamp(24 + Math.random() * 12, 0, 100), clamp(72 + Math.random() * 12, 0, 100));
-  const medium = hslToHex(baseHue, clamp(30 + Math.random() * 14, 0, 100), clamp(56 + Math.random() * 10, 0, 100));
-  const dark = hslToHex(baseHue, clamp(36 + Math.random() * 16, 0, 100), clamp(36 + Math.random() * 10, 0, 100));
-  const deepest = hslToHex(baseHue, clamp(38 + Math.random() * 12, 0, 100), clamp(22 + Math.random() * 10, 0, 100));
+  const light = ensureSurfaceContrast(
+    hslToHex(baseHue, clamp(24 + Math.random() * 12, 0, 100), clamp(76 + Math.random() * 10, 0, 100)),
+    { prefer: 'dark-ink' }
+  ).background;
+  const medium = ensureSurfaceContrast(
+    hslToHex(baseHue, clamp(30 + Math.random() * 14, 0, 100), clamp(58 + Math.random() * 10, 0, 100))
+  ).background;
+  const dark = ensureSurfaceContrast(
+    hslToHex(baseHue, clamp(36 + Math.random() * 16, 0, 100), clamp(32 + Math.random() * 10, 0, 100)),
+    { prefer: 'light-ink' }
+  ).background;
+  const deepest = hslToHex(baseHue, clamp(38 + Math.random() * 12, 0, 100), clamp(14 + Math.random() * 8, 0, 100));
   const borderWidth = theme['border-width'] || theme['slide-border-width'] || '6px';
 
-  return {
+  return enforceThemeContrast({
     ...theme,
     'color-bg': light,
     'background-surface': `linear-gradient(135deg, ${medium} 0%, ${dark} 100%)`,
     'background-overlay': `repeating-linear-gradient(0deg, ${applyAlpha(deepest, 0.75)} 0px, transparent 1px, transparent 2px, ${applyAlpha(deepest, 0.75)} 3px)`,
-    'slide-bg': hexToRgbaString(light, 0.82),
+    'slide-bg': hexToRgbaString(light, 0.88),
     'slide-border-color': deepest,
     'slide-border-width': borderWidth,
     'slide-shadow': `8px 8px 0 ${applyAlpha(deepest, 0.55)}`,
@@ -293,24 +313,25 @@ function randomizeGameboyTheme(theme) {
     'shadow-md': `8px 8px 0 ${applyAlpha(deepest, 0.8)}`,
     'shadow-lg': `12px 12px 0 ${applyAlpha(deepest, 0.75)}`,
     'shadow-xl': `16px 16px 0 ${applyAlpha(deepest, 0.7)}`,
-  };
+  });
 }
 
 function randomizeVaporwaveTheme(theme) {
   const baseHue = Math.floor(Math.random() * 360);
-  const pink = hslToHex((baseHue + 320) % 360, 92, 68);
-  const cyan = hslToHex((baseHue + 180) % 360, 95, 62);
-  const mint = hslToHex((baseHue + 140) % 360, 90, 64);
-  const purple = hslToHex((baseHue + 280) % 360, 80, 58);
-  const neon = hslToHex((baseHue + 80) % 360, 95, 70);
-  const ink = shiftHex(purple, -0.55);
+  const backdropGuard = ensureSurfaceContrast(hslToHex((baseHue + 320) % 360, 88, 66));
+  const pink = backdropGuard.background;
+  const cyan = hslToHex((baseHue + 180) % 360, 92, 62);
+  const mint = ensureSurfaceContrast(hslToHex((baseHue + 140) % 360, 86, 64)).background;
+  const purple = ensureSurfaceContrast(hslToHex((baseHue + 280) % 360, 78, 56)).background;
+  const neon = ensureSurfaceContrast(hslToHex((baseHue + 80) % 360, 92, 70)).background;
+  const ink = backdropGuard.ink === '#1e1714' ? shiftHex(purple, -0.72) : '#fffef7';
 
-  return {
+  return enforceThemeContrast({
     ...theme,
     'color-bg': pink,
     'background-surface': `linear-gradient(140deg, ${cyan} 0%, ${mint} 50%, ${purple} 100%)`,
     'background-overlay': theme['background-overlay'] || 'repeating-linear-gradient(0deg, rgba(255, 254, 247, 0.08) 0px, transparent 2px, transparent 4px, rgba(255, 254, 247, 0.08) 6px), repeating-linear-gradient(90deg, rgba(255, 254, 247, 0.08) 0px, transparent 2px, transparent 4px, rgba(255, 254, 247, 0.08) 6px)',
-    'slide-bg': hexToRgbaString(pink, 0.82),
+    'slide-bg': hexToRgbaString(pink, 0.88),
     'slide-border-color': cyan,
     'slide-shadow': `12px 12px 0 ${applyAlpha(cyan, 0.5)}`,
     'color-surface': purple,
@@ -319,42 +340,44 @@ function randomizeVaporwaveTheme(theme) {
     'badge-bg': neon,
     'badge-color': getAccessibleTextColor(neon),
     'color-ink': ink,
-    'color-muted': mixHexColors(ink, '#fffef7', 0.25),
+    'color-muted': mixHexColors(ink, pink, 0.2),
     'shadow-sm': `8px 8px 0 ${applyAlpha(cyan, 0.42)}`,
     'shadow-md': `12px 12px 0 ${applyAlpha(cyan, 0.5)}`,
     'shadow-lg': `16px 16px 0 ${applyAlpha(cyan, 0.6)}`,
     'shadow-xl': `24px 24px 0 ${applyAlpha(cyan, 0.7)}`,
-  };
+  });
 }
 
 function randomizeSlackTheme(theme) {
   const baseHue = Math.floor(Math.random() * 360);
-  const backdrop = hslToHex(baseHue, 95, 58);
-  const mid = hslToHex((baseHue + 12) % 360, 90, 46);
-  const deep = hslToHex((baseHue + 200) % 360, 90, 40);
-  const accent = hslToHex((baseHue + 140) % 360, 92, 52);
-  const badgeBg = hslToHex((baseHue + 320) % 360, 92, 40);
-  const ink = '#1e1714';
+  const backdropGuard = ensureSurfaceContrast(hslToHex(baseHue, 92, 56));
+  const backdrop = backdropGuard.background;
+  const ink = backdropGuard.ink;
+  const mid = hslToHex((baseHue + 12) % 360, 88, 46);
+  const deep = ensureSurfaceContrast(hslToHex((baseHue + 200) % 360, 86, 38)).background;
+  const accent = ensureSurfaceContrast(hslToHex((baseHue + 140) % 360, 88, 52)).background;
+  const badgeGuard = ensureSurfaceContrast(hslToHex((baseHue + 320) % 360, 88, 40));
+  const shadowInk = '#1e1714';
 
-  return {
+  return enforceThemeContrast({
     ...theme,
     'color-bg': backdrop,
     'background-surface': `radial-gradient(circle at 25% 25%, ${backdrop} 0%, ${mid} 35%, ${deep} 100%)`,
-    'slide-bg': hexToRgbaString(backdrop, 0.82),
+    'slide-bg': hexToRgbaString(backdrop, 0.88),
     'slide-border-color': ink,
-    'slide-shadow': `12px 12px 0 ${applyAlpha(ink, 0.85)}`,
+    'slide-shadow': `12px 12px 0 ${applyAlpha(shadowInk, 0.85)}`,
     'color-surface': accent,
     'color-surface-alt': deep,
-    'color-accent': ink,
-    'badge-bg': badgeBg,
-    'badge-color': getAccessibleTextColor(badgeBg),
+    'color-accent': badgeGuard.background,
+    'badge-bg': badgeGuard.background,
+    'badge-color': badgeGuard.ink,
     'color-ink': ink,
-    'color-muted': mixHexColors(ink, '#666666', 0.45),
-    'shadow-sm': `6px 6px 0 ${applyAlpha(ink, 0.9)}`,
-    'shadow-md': `12px 12px 0 ${applyAlpha(ink, 0.9)}`,
-    'shadow-lg': `18px 18px 0 ${applyAlpha(ink, 0.9)}`,
-    'shadow-xl': `24px 24px 0 ${applyAlpha(ink, 0.9)}`,
-  };
+    'color-muted': ink === '#1e1714' ? mixHexColors('#1e1714', '#444444', 0.35) : mixHexColors('#fffef7', backdrop, 0.16),
+    'shadow-sm': `6px 6px 0 ${applyAlpha(shadowInk, 0.88)}`,
+    'shadow-md': `12px 12px 0 ${applyAlpha(shadowInk, 0.88)}`,
+    'shadow-lg': `18px 18px 0 ${applyAlpha(shadowInk, 0.88)}`,
+    'shadow-xl': `24px 24px 0 ${applyAlpha(shadowInk, 0.88)}`,
+  });
 }
 
 function randomizeCustomTheme(theme, context = {}) {

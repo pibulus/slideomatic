@@ -130,14 +130,14 @@ export function initShareModal() {
     } catch {
       hasPassport = false;
     }
-    const slugLabel = slugInput?.closest('.share-modal__option-field');
-    if (slugLabel) {
-      slugLabel.dataset.passport = hasPassport ? 'true' : 'false';
-      const hint = slugLabel.querySelector('small');
+    const slugField = document.getElementById('share-slug-field');
+    if (slugField) {
+      slugField.dataset.passport = hasPassport ? 'true' : 'false';
+      const hint = document.getElementById('share-slug-hint');
       if (hint) {
         hint.textContent = hasPassport
-          ? 'Passport active — custom slug & permanent link unlocked.'
-          : 'Requires Sovereign Passport token; leave blank for an instant short link.';
+          ? 'Passport active — custom slug & permanent link unlocked'
+          : '3–40 letters, numbers, hyphens (Passport)';
       }
     }
   }

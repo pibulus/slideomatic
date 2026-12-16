@@ -1,4 +1,9 @@
 @media print {
+  @page {
+    size: landscape;
+    margin: 0;
+  }
+
   /* Hide all interactive shell chrome */
   .hud,
   .hud-restore-btn,
@@ -54,22 +59,37 @@
     bottom: auto !important;
     width: 100% !important;
     height: 100vh !important;
+    max-height: 100vh !important;
+    overflow: hidden !important;
     page-break-after: always !important;
     break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
+    --hud-clearance: 0px !important;
+    padding-bottom: var(--slide-space-block, 32px) !important;
     background: var(--warm-white, #fffef7) !important;
     color: var(--warm-black, #1e1714) !important;
+  }
+
+  .slide:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
   }
 
   /* Multi-frame slides print one frame per page cleanly */
   .slide--multiframe {
     display: block !important;
     height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
     overflow: visible !important;
     page-break-after: auto !important;
     break-after: auto !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
   }
 
   .slide__frame-track {
@@ -80,9 +100,20 @@
 
   .slide__frame {
     height: 100vh !important;
+    max-height: 100vh !important;
     min-height: 100vh !important;
+    overflow: hidden !important;
+    --hud-clearance: 0px !important;
+    padding-bottom: var(--slide-space-block, 32px) !important;
     page-break-after: always !important;
     break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .slide--multiframe:last-child .slide__frame:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
   }
 
   .slide h1,
@@ -96,7 +127,8 @@
 
   .slide__image {
     max-width: 100% !important;
-    max-height: 80vh !important;
+    max-height: 46vh !important;
+    object-fit: contain !important;
     box-shadow: none !important;
     filter: none !important;
   }

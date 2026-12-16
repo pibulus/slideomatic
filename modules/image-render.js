@@ -4,7 +4,7 @@ import { registerLazyImage } from './lazy-images.js';
 import { askAIForImage, generateGraphVisualization } from './image-ai.js';
 import { handleImageUpload } from './image-upload.js';
 import { showHudStatus, hideHudStatus } from './hud.js';
-import { trapFocus, escapeHtml } from './utils.js';
+import { trapFocus, escapeHtml, stripMarkdownForPrompt } from './utils.js';
 import { iconSvg } from './icons.js';
 import {
     normalizeOrientation,
@@ -272,7 +272,7 @@ export function createImagePlaceholder(image = {}, className = 'slide__image', c
             event.stopPropagation();
             const slideIdx = findSlideIndexForPlaceholder(placeholder);
             const slideCtx = extractSlideContext(placeholder);
-            const seedQuery = (trimmedQuery || slideCtx.headline || '')
+            const seedQuery = stripMarkdownForPrompt(trimmedQuery || slideCtx.headline || '')
                 .replace(/[^\p{L}\p{N}\s]/gu, '')
                 .trim()
                 .slice(0, 60);

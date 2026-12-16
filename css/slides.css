@@ -18,14 +18,11 @@
   inset: 0;
   --slide-space-block: clamp(24px, 5vh, 64px);
   --slide-space-inline: clamp(32px, 5vw, 96px);
-  /* The HUD floats fixed over the bottom edge. Reserve room for it so long
-     body copy never scrolls underneath the controls. */
-  --hud-clearance: calc(96px + env(safe-area-inset-bottom, 0px));
+  /* The HUD floats fixed over the bottom edge. Reserve generous room for it so
+     tall illustrations and dense body copy never collide with the dock bar. */
+  --hud-clearance: calc(116px + env(safe-area-inset-bottom, 0px));
   padding: var(--slide-space-block) var(--slide-space-inline);
-  /* The HUD floats over the bottom edge; that clearance is the real need.
-     Stacking the full block padding on top of it buried short slides in ~45px
-     of dead cream and forced needless scroll on title and graph slides. */
-  padding-bottom: calc(var(--space-xs) + var(--hud-clearance));
+  padding-bottom: calc(var(--space-sm) + var(--hud-clearance));
   display: flex;
   flex-direction: column;
   /* Short slides sit optically centred instead of hugging the top edge with a
@@ -71,12 +68,25 @@
   }
 }
 
+body[data-hud="hidden"] .slide {
+  --hud-clearance: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+body.is-radio-dock-open .slide {
+  --hud-clearance: calc(148px + env(safe-area-inset-bottom, 0px));
+}
+
 @media (max-width: 768px) {
   .slide {
-    padding: 24px 20px;
+    --hud-clearance: calc(92px + env(safe-area-inset-bottom, 0px));
+    padding: 24px 20px calc(24px + var(--hud-clearance));
     border-width: 3px;
     box-shadow: none;
     border-radius: 0;
+  }
+
+  body[data-hud="hidden"] .slide {
+    --hud-clearance: calc(20px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -114,7 +124,12 @@
   }
 
   .slide--standard .slide__image-wrapper {
-    max-height: 55vh;
+    --single-image-max-h: clamp(200px, calc(100dvh - var(--hud-clearance) - 240px), 50dvh);
+    max-height: var(--single-image-max-h);
+  }
+
+  .slide--standard .slide__image {
+    max-height: calc(var(--single-image-max-h) - 16px);
   }
 
   .slide--split .slide__content {
@@ -194,9 +209,11 @@
 }
 
 .slide--standard .slide__image-wrapper {
-  width: min(100%, clamp(320px, 55vw, 640px));
+  --single-image-max-h: clamp(200px, calc(100dvh - var(--hud-clearance) - 380px), 42dvh);
+  width: fit-content;
+  max-width: min(100%, clamp(320px, 55vw, 680px));
   height: auto;
-  max-height: 70vh;
+  max-height: var(--single-image-max-h);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -212,8 +229,11 @@
 }
 
 .slide--standard .slide__image {
+  flex: 0 1 auto;
+  width: auto;
+  height: auto;
   max-width: 100%;
-  max-height: 100%;
+  max-height: calc(var(--single-image-max-h) - clamp(16px, 2vw, 32px));
   object-fit: contain;
   border: none !important;
   padding: 0 !important;
@@ -244,8 +264,15 @@
 .slide--layout-default .slide__visual-stage,
 .slide--layout-image-right .slide__visual-stage {
   grid-area: image;
-  width: 100%;
+  --single-image-max-h: clamp(260px, calc(100dvh - var(--hud-clearance) - 180px), 62dvh);
+  max-width: 100%;
+  justify-self: center;
   align-self: start;
+}
+
+.slide--layout-default .slide__visual-stage,
+.slide--layout-image-right .slide__visual-stage {
+  width: 100%;
 }
 
 .slide--layout-image-left .slide__content {
@@ -263,8 +290,14 @@
 .slide--layout-image-left .slide__image-wrapper,
 .slide--layout-image-left .slide__visual-stage {
   grid-area: image;
-  width: 100%;
+  --single-image-max-h: clamp(260px, calc(100dvh - var(--hud-clearance) - 180px), 62dvh);
+  max-width: 100%;
+  justify-self: center;
   align-self: start;
+}
+
+.slide--layout-image-left .slide__visual-stage {
+  width: 100%;
 }
 
 .slide__visual-stage {
@@ -299,8 +332,9 @@
 
 .slide--layout-image-top .slide__image-wrapper {
   grid-area: image;
-  max-height: 40vh;
-  width: min(100%, clamp(320px, 60vw, 720px));
+  --single-image-max-h: min(38dvh, calc(100dvh - var(--hud-clearance) - 260px));
+  max-height: var(--single-image-max-h);
+  max-width: min(100%, clamp(320px, 60vw, 720px));
   justify-self: center;
 }
 
@@ -324,8 +358,9 @@
 
 .slide--layout-image-bottom .slide__image-wrapper {
   grid-area: image;
-  max-height: 30vh;
-  width: min(100%, clamp(320px, 60vw, 720px));
+  --single-image-max-h: min(30dvh, calc(100dvh - var(--hud-clearance) - 280px));
+  max-height: var(--single-image-max-h);
+  max-width: min(100%, clamp(320px, 60vw, 720px));
   justify-self: center;
 }
 
@@ -372,17 +407,21 @@
   }
 
   .slide--standard .slide__image-wrapper {
-    max-height: 50vh;
-    width: 100%;
+    --single-image-max-h: clamp(200px, calc(100dvh - var(--hud-clearance) - 240px), 48dvh);
+    max-height: var(--single-image-max-h);
+    width: fit-content;
+    max-width: 100%;
     padding: 8px;
     border: var(--border-width) solid var(--color-ink);
     flex-shrink: 0;
   }
 
   .slide--standard .slide__image {
-    width: 100%;
+    width: auto;
     height: auto;
-    max-height: 100%;
+    max-width: 100%;
+    max-height: calc(var(--single-image-max-h) - 16px);
+    object-fit: contain;
     border: none;
     padding: 0;
     box-shadow: none;
@@ -504,17 +543,32 @@
   /* Wider minimum: laptops get a 2-up collage with a full-width third
      image instead of three small stamps; big screens fit 3-up */
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 36vw), 1fr));
+  align-items: stretch;
   justify-content: flex-start;
   gap: clamp(12px, 2.4vw, 24px);
   width: 100%;
   padding-block: clamp(4px, 1vh, 12px);
 }
 
-/* Height guard: a lone image spanning the full strip stays a wide
-   banner crop instead of a giant block */
+/* Single hero illustration on a title slide: frame snugly with object-contain
+   and a viewport-relative cap so tall art never clips behind the floating dock. */
+.slide--title .media-strip:has(> :only-child) {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.slide--title .media-strip:has(> :only-child) .media-strip__image:not(.media-strip__plate) {
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: auto;
+  max-height: clamp(180px, calc(100dvh - var(--hud-clearance) - 375px), 34dvh);
+  object-fit: contain;
+}
+
+/* Multi-image title strips lock to a shared 4:3 baseline unless inline aspectRatio overrides */
 .slide--title .media-strip__image {
   width: 100%;
-  max-height: clamp(200px, 34vh, 400px);
+  max-height: clamp(200px, calc(100dvh - var(--hud-clearance) - 340px), 38dvh);
 }
 
 /* A section divider whose only media is a diagram is making an argument, not
@@ -523,9 +577,11 @@
    reads as a mistake rather than as depth.
    Opt-in matters: the opening title image is a banner and must stay one. */
 .slide--title .media-strip__plate {
-  max-height: calc(100dvh - 465px);
+  max-height: calc(100dvh - var(--hud-clearance) - 350px);
   max-width: 100%;
   width: auto;
+  aspect-ratio: auto;
+  object-fit: contain;
   margin-inline: auto;
 }
 
@@ -559,7 +615,7 @@
   display: block;
   object-fit: contain;
   background: var(--warm-white);
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 4 / 3;
   padding: clamp(8px, 1.4vw, 16px);
 }
 
@@ -571,7 +627,8 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
   background: var(--color-surface);
-  aspect-ratio: 1 / 1;
+  color: var(--color-surface-ink, var(--color-ink));
+  aspect-ratio: 4 / 3;
 }
 
 /* Photos fill their frames with just a sliver of mat; graphics keep the
@@ -581,17 +638,6 @@
 .media-strip__image[src$=".webp"] {
   object-fit: cover;
   padding: clamp(3px, 0.4vw, 6px);
-}
-
-.media-strip__image[data-orientation="portrait"] {
-  aspect-ratio: 3 / 4;
-}
-.media-strip__image[data-orientation="landscape"] {
-  aspect-ratio: 4 / 3;
-}
-
-.media-strip__image[data-orientation="square"] {
-  aspect-ratio: 1 / 1;
 }
 
 .slide[data-dir="prev"] {
@@ -761,7 +807,7 @@
   }
 
   .slide__frame {
-    padding: 66px 20px calc(24px + var(--hud-clearance, 88px));
+    padding: 72px 42px calc(24px + var(--hud-clearance, 92px)) 20px;
   }
 
   .slide__frame-rail {
@@ -771,8 +817,9 @@
   }
 
   .slide__frame-cue {
-    right: 12px;
-    bottom: calc(82px + env(safe-area-inset-bottom));
+    left: 16px;
+    right: auto;
+    bottom: calc(74px + env(safe-area-inset-bottom));
     font-size: 0.66rem;
     padding: 5px 10px;
   }
@@ -792,6 +839,7 @@
   font-size: var(--type-h1);
   align-self: flex-start;
   background: var(--color-surface);
+  color: var(--color-surface-ink, var(--color-ink));
   padding: clamp(16px, 2vw, 28px);
   border: var(--border-width) solid var(--color-ink);
   box-shadow: var(--shadow-sm);
@@ -808,7 +856,7 @@
 .slide h2 {
   font-size: var(--type-h2);
   padding-bottom: 12px;
-  border-bottom: 4px solid var(--color-surface);
+  border-bottom: 4px solid var(--color-rule, var(--color-surface));
   width: auto;
   max-width: 100%;
   line-height: 1.2;
@@ -829,8 +877,8 @@
 .slide h3 {
   /* A pure surface tint (pink on cream) sat at about 1.3:1 — the column
      headings on split slides were nearly invisible. Pull the theme colour
-     toward the ink so it keeps its identity and stays readable. */
-  color: color-mix(in srgb, var(--color-surface) 40%, var(--color-ink));
+     toward the ink via the contrast-guarded --color-subhead token. */
+  color: var(--color-subhead, color-mix(in srgb, var(--color-surface) 40%, var(--color-ink)));
 }
 
 .slide p {
@@ -843,22 +891,29 @@
   text-wrap: pretty;
 }
 
-/* Emphasis used the surface tint as its ink, which on a cream page meant
-   pale pink on pale cream — roughly 1.3:1. Keep the ink dark and let a
-   marker stroke behind the words do the emphasising instead.
-   A full block of accent was too loud when a deck bolds its lead phrase on
-   every paragraph, so this is a highlighter on the lower third only. */
-.slide p strong {
-  color: var(--color-ink);
+/* Emphasis keeps primary surface ink so it stays legible on canvas, cards,
+   and dark shuffles alike, while a marker stroke behind the lower third adds
+   tactile emphasis without ever crushing letterform contrast. */
+.slide p strong,
+.slide li strong,
+.slide blockquote strong {
+  color: inherit;
   font-weight: 700;
   background: linear-gradient(
     to top,
-    color-mix(in srgb, var(--color-accent) 62%, transparent) 0 0.34em,
+    color-mix(in srgb, var(--color-accent) 52%, transparent) 0 0.34em,
     transparent 0.34em 100%
   );
   padding-inline: 0.06em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+
+/* Bold markdown links (**[Label](url)**) let the link own its underline & fill
+   rather than stacking two highlights on top of each other. */
+.slide strong:has(> a) {
+  background: none;
+  padding-inline: 0;
 }
 
 .slide p em {
@@ -871,7 +926,7 @@
   margin: var(--space-md) 0;
   padding: clamp(28px, 4vw, 48px);
   padding-left: clamp(36px, 5vw, 64px);
-  border-left: clamp(8px, 1.5vw, 16px) solid var(--color-surface);
+  border-left: clamp(8px, 1.5vw, 16px) solid var(--color-rule, var(--color-surface));
   background: linear-gradient(135deg,
     rgba(var(--warm-black-rgb), 0.03) 0%,
     rgba(var(--warm-black-rgb), 0.01) 100%);
@@ -889,7 +944,7 @@
   top: clamp(-12px, -1vw, -4px);
   left: clamp(16px, 3vw, 32px);
   font-size: clamp(5rem, 12vw, 8rem);
-  color: var(--color-surface);
+  color: var(--color-rule, var(--color-surface));
   opacity: 0.25;
   pointer-events: none;
   line-height: 1;
@@ -897,12 +952,14 @@
 }
 
 .quote-block cite {
-  display: block;
+  display: inline-block;
   margin-top: clamp(20px, 3vw, 28px);
   font-style: normal;
   font-weight: 700;
   font-size: var(--type-md);
-  color: var(--color-surface);
+  color: var(--color-ink);
+  border-bottom: 3px solid var(--color-link-accent, var(--color-accent));
+  padding-bottom: 4px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   font-family: var(--font-mono);
@@ -913,36 +970,57 @@
   opacity: 0.6;
 }
 
+/* Hyperlinks stay in primary surface ink (matching bold shortcut pills) and
+   use the accent token strictly for the underline and lower highlight fill so
+   shuffled palettes never produce accent-on-accent collisions. */
+.slide:not(.slide--error) a,
 .auto-link {
-  color: var(--color-accent);
+  color: inherit;
   font-weight: 700;
   text-decoration: none;
-  border-bottom: 1px solid transparent;
-  transition: color 160ms ease, border-color 160ms ease;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--color-accent) 44%, transparent) 0 0.24em,
+    transparent 0.24em 100%
+  );
+  border-bottom: 2.5px solid color-mix(in srgb, var(--color-link-accent, var(--color-accent)) 78%, currentColor);
+  padding: 0 0.08em 0.02em;
+  border-radius: 3px 3px 0 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
 }
 
-.auto-link:hover {
-  color: var(--color-ink);
-  border-color: currentColor;
+.slide:not(.slide--error) a[href^="http"]::after {
+  content: "↗";
+  display: inline-block;
+  margin-left: 0.2em;
+  font-size: 0.74em;
+  line-height: 1;
+  opacity: 0.72;
+  transition: transform 140ms ease, opacity 140ms ease;
 }
 
-/* Markdown links get the same riso treatment as auto-links, plus a
-   standing underline so they read as clickable at a glance (bare <a>
-   was rendering browser-default blue) */
-.slide p a:not(.auto-link),
-.slide li a:not(.auto-link),
-.slide blockquote a:not(.auto-link) {
-  color: var(--color-accent);
-  font-weight: 700;
-  text-decoration: none;
-  border-bottom: 2px solid currentColor;
-  transition: color 160ms ease;
+.slide:not(.slide--error) a:hover,
+.slide:not(.slide--error) a:focus-visible,
+.auto-link:hover,
+.auto-link:focus-visible {
+  background: var(--color-accent);
+  color: var(--color-accent-ink, var(--color-ink));
+  border-bottom-color: currentColor;
+  border-radius: 4px;
 }
 
-.slide p a:not(.auto-link):hover,
-.slide li a:not(.auto-link):hover,
-.slide blockquote a:not(.auto-link):hover {
-  color: var(--color-ink);
+.slide:not(.slide--error) a[href^="http"]:hover::after,
+.slide:not(.slide--error) a[href^="http"]:focus-visible::after {
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
+.slide:not(.slide--error) a:focus-visible,
+.auto-link:focus-visible {
+  outline: 2.5px solid currentColor;
+  outline-offset: 2px;
 }
 
 .slide p code {
@@ -964,7 +1042,7 @@
 .slide ul li {
   font-size: var(--type-lg);
   text-wrap: pretty;
-  border-left: var(--border-width) solid var(--color-surface);
+  border-left: var(--border-width) solid var(--color-rule, var(--color-surface));
   padding-left: 20px;
   transition: transform 200ms ease, border-color 200ms ease;
 }
@@ -975,8 +1053,10 @@
 }
 
 .slide__image {
-  width: min(600px, 60vw);
-  max-height: 50vh;
+  width: auto;
+  max-width: min(600px, 100%);
+  height: auto;
+  max-height: min(50dvh, calc(100dvh - var(--hud-clearance) - 220px));
   object-fit: contain;
   border: solid var(--color-ink);
   border-width: max(2px, calc(var(--border-width) * 0.7));
@@ -1014,22 +1094,14 @@
   box-shadow: var(--shadow-lg);
 }
 
-.slide__image[src$=".jpg"],
-.slide__image[src$=".jpeg"],
-.slide__image[src$=".png"] {
-  object-fit: cover;
-  /* padding: 0; Removed to keep the border/frame effect */
-  /* background: transparent; Removed to keep the colored frame */
+.slide__image[data-orientation="portrait"]:not(.slide__image--full):not(.slide--standard .slide__image) {
+  max-width: min(420px, 50vw);
+  max-height: min(58dvh, calc(100dvh - var(--hud-clearance) - 200px));
 }
 
-.slide__image[data-orientation="portrait"]:not(.slide__image--full) {
-  width: min(420px, 50vw);
-  max-height: 70vh;
-}
-
-.slide__image[data-orientation="square"]:not(.slide__image--full) {
-  width: min(520px, 60vw);
-  max-height: 70vh;
+.slide__image[data-orientation="square"]:not(.slide__image--full):not(.slide--standard .slide__image) {
+  max-width: min(520px, 60vw);
+  max-height: min(56dvh, calc(100dvh - var(--hud-clearance) - 200px));
 }
 
 /* Graph slides had no sizing rules at all, so the generated 16:9 plate
@@ -1066,7 +1138,7 @@
   width: auto;
   max-width: 100%;
   height: auto;
-  max-height: calc(100dvh - 340px);
+  max-height: calc(100dvh - var(--hud-clearance) - 230px);
   margin-inline: auto;
   display: block;
   object-fit: contain;
@@ -1088,14 +1160,15 @@
   padding: 8px 16px;
   border: var(--border-width) solid var(--color-ink);
   background: var(--color-surface);
-  color: var(--color-ink);
+  color: var(--color-surface-ink, var(--color-ink));
   cursor: pointer;
-  transition: transform 160ms ease, background 160ms ease;
+  transition: transform 160ms ease, background 160ms ease, color 160ms ease;
 }
 
 .graph-regenerate-btn:hover {
   transform: translate(-2px, -2px);
   background: var(--color-accent);
+  color: var(--color-accent-ink, var(--color-ink));
 }
 
 /* --- Callouts -------------------------------------------------------
@@ -1334,7 +1407,7 @@ div.image-placeholder-wrapper .image-placeholder {
   appearance: none;
   border: var(--border-width) solid var(--color-ink);
   background: var(--color-accent);
-  color: var(--color-ink);
+  color: var(--color-accent-ink, var(--color-ink));
   width: 44px;
   height: 44px;
   padding: 0;
@@ -1348,7 +1421,8 @@ div.image-placeholder-wrapper .image-placeholder {
   transition:
     transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1),
     box-shadow 200ms ease,
-    background 200ms ease;
+    background 200ms ease,
+    color 200ms ease;
   z-index: 10;
 }
 
@@ -1356,6 +1430,7 @@ div.image-placeholder-wrapper .image-placeholder {
   transform: translate(-2px, -2px) scale(1.1) rotate(12deg);
   box-shadow: 0 6px 20px rgba(var(--warm-black-rgb), 0.25), 5px 5px 0 var(--color-ink);
   background: var(--color-surface);
+  color: var(--color-surface-ink, var(--color-ink));
 }
 
 .image-placeholder__magic-btn:active {
@@ -1379,9 +1454,10 @@ div.image-placeholder-wrapper .image-placeholder {
 }
 
 .slide__image--full {
-  width: 100%;
-  height: 100%;
-  max-height: 100%;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 2 * var(--image-slide-padding) - var(--hud-clearance) - clamp(32px, 8vw, 80px));
   object-fit: contain;
   padding: 0;
   border: none;
@@ -1389,12 +1465,24 @@ div.image-placeholder-wrapper .image-placeholder {
   background: transparent;
 }
 
+.slide__image--full[data-fit="cover"] {
+  width: 100%;
+  height: 100%;
+}
+
 .slide--image {
-  padding: var(--image-slide-padding);
+  padding: var(--image-slide-padding) var(--image-slide-padding) calc(var(--image-slide-padding) + var(--hud-clearance));
   gap: 0;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+}
+
+.slide--image .slide__content {
+  margin: 0;
+  width: 100%;
+  justify-items: center;
+  align-content: center;
 }
 
 .slide--image .badge {
@@ -1406,11 +1494,11 @@ div.image-placeholder-wrapper .image-placeholder {
 
 .slide__image-wrapper {
   position: relative;
-  width: 100%;
+  width: fit-content;
   /* 100% of the padded slide, not 95vw: vw units ignore the container and
      caused sideways overflow on phones */
   max-width: min(1200px, 100%);
-  max-height: calc(100vh - 2 * var(--image-slide-padding));
+  max-height: calc(100dvh - 2 * var(--image-slide-padding) - var(--hud-clearance));
   background: var(--image-wrapper-bg);
   border: var(--border-width) solid var(--color-ink);
   border-radius: var(--radius);
@@ -1419,10 +1507,30 @@ div.image-placeholder-wrapper .image-placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+}
+
+/* Standard slides keep their tighter paper mat and single-image viewport cap */
+.slide--standard .slide__image-wrapper {
+  padding: clamp(8px, 1vw, 16px);
+  border-radius: 0;
+  background: var(--slide-bg, var(--color-bg));
+  box-shadow: var(--shadow-sm);
+  max-width: min(100%, clamp(320px, 55vw, 680px));
+  max-height: var(--single-image-max-h);
+}
+
+.slide--standard .slide__image-wrapper .slide__image {
+  flex: 0 1 auto;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(var(--single-image-max-h) - clamp(16px, 2vw, 32px));
+  object-fit: contain;
 }
 
 .slide__image-wrapper .slide__image {
-  flex: 1;
+  flex: 0 1 auto;
   border: none;
   padding: 0;
   box-shadow: none;
@@ -1433,15 +1541,18 @@ div.image-placeholder-wrapper .image-placeholder {
   position: absolute;
   left: clamp(24px, 4vw, 48px);
   bottom: clamp(24px, 4vw, 48px);
+  max-width: calc(100% - 2 * clamp(24px, 4vw, 48px));
   padding: 12px 16px;
-  background: var(--image-caption-bg);
-  color: var(--image-caption-color);
+  background: var(--image-caption-bg, var(--warm-white, #fffef7));
+  color: var(--image-caption-color, var(--warm-black, #1e1714));
   font-family: var(--font-mono);
   font-size: var(--type-sm);
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  border: var(--badge-border-width, var(--border-width)) solid var(--image-caption-border-color);
-  box-shadow: var(--image-caption-shadow);
+  border: var(--badge-border-width, var(--border-width)) solid var(--image-caption-border-color, var(--warm-black, #1e1714));
+  border-radius: var(--radius-sm, 6px);
+  box-shadow: var(--image-caption-shadow, var(--shadow-sm));
 }
 
 .slide--image[data-orientation="portrait"] .slide__image-wrapper {
@@ -1494,6 +1605,7 @@ div.image-placeholder-wrapper .image-placeholder {
 
 .slide--quote--card blockquote {
   background: var(--color-surface);
+  color: var(--color-surface-ink, var(--color-ink));
   border: 1px solid var(--color-border);
   border-left: clamp(12px, 2vw, 24px) solid var(--color-accent);
   max-width: 800px;
@@ -1590,6 +1702,13 @@ div.image-placeholder-wrapper .image-placeholder {
   align-items: start;
 }
 
+@media (max-width: 768px) {
+  .slide--split .slide__content {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+}
+
 .slide--split .slide__content > h2 {
   grid-column: 1 / -1;
   width: 100%;
@@ -1603,9 +1722,10 @@ div.image-placeholder-wrapper .image-placeholder {
 }
 
 .slide--split .slide__column img {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   height: auto;
-  max-height: 50vh;
+  max-height: min(44dvh, calc(100dvh - var(--hud-clearance) - 240px));
   object-fit: contain;
 }
 
@@ -1656,7 +1776,7 @@ div.image-placeholder-wrapper .image-placeholder {
 }
 
 .slide--split--feature .slide__column h3 {
-  color: var(--color-ink);
+  color: var(--color-accent-ink, var(--color-ink));
   background: var(--color-accent);
   padding: 10px 18px;
   border: var(--border-width) solid var(--color-ink);
@@ -1958,7 +2078,7 @@ div.image-placeholder-wrapper .image-placeholder {
   }
 
   .pillar {
-    align-items: flex-start;
+    align-items: stretch;
   }
 
   .slide--typeface .typeface-grid {
@@ -1979,53 +2099,59 @@ div.image-placeholder-wrapper .image-placeholder {
 .pillar {
   border: var(--border-width) solid var(--color-ink);
   background: var(--color-surface-alt);
-  padding: clamp(18px, 3vw, 28px);
+  color: var(--color-surface-alt-ink, var(--color-ink));
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: 0;
   position: relative;
+  overflow: hidden;
   box-shadow: var(--shadow-sm);
   transition: transform 250ms cubic-bezier(0.2, 2, 0.4, 1),
-              box-shadow 250ms ease,
-              background 250ms ease;
+              box-shadow 250ms ease;
 }
 
 .pillar::before {
   counter-increment: pillar;
   content: counter(pillar, decimal-leading-zero);
   position: absolute;
-  top: var(--space-xs);
-  right: var(--space-xs);
+  top: clamp(12px, 1.5vw, 18px);
+  right: clamp(12px, 1.5vw, 18px);
+  z-index: 2;
   font-family: var(--font-mono);
   font-size: var(--type-xs);
+  font-weight: 700;
   letter-spacing: 0.15em;
-  color: var(--color-muted);
+  color: var(--color-surface-muted, var(--color-surface-ink, var(--color-ink)));
+  pointer-events: none;
 }
 
 .pillar:hover {
   transform: translate(-3px, -3px);
   box-shadow: var(--shadow-md);
-  background: var(--color-surface);
 }
 
 .pillar__image {
-  width: 100%;
+  width: calc(100% - 2 * clamp(16px, 2.2vw, 24px));
   height: auto;
   max-height: 120px;
   object-fit: contain;
-  margin-bottom: 8px;
-  border: 2px solid var(--color-ink);
+  margin: clamp(14px, 1.8vw, 20px) clamp(16px, 2.2vw, 24px) 0;
+  border: 2px solid var(--color-surface-alt-ink, var(--color-ink));
   background: var(--warm-white);
   padding: 8px;
 }
 
 .pillar h3 {
   font-size: clamp(1rem, 1.5vw, 1.35rem);
-  color: var(--color-ink);
+  color: var(--color-surface-ink, var(--color-ink));
   background: var(--color-surface);
-  padding: 8px 12px;
-  margin: -12px -12px 12px -12px;
-  border-bottom: var(--border-width) solid var(--color-ink);
+  padding: clamp(14px, 1.8vw, 20px) 46px clamp(14px, 1.8vw, 20px) clamp(16px, 2.2vw, 24px);
+  margin: 0;
+  border-bottom: var(--border-width) solid var(--color-surface-ink, var(--color-ink));
+  display: flex;
+  align-items: center;
+  min-height: 3.4em;
   text-transform: none;
   letter-spacing: 0.02em;
   /* Long single words — OBSERVATION, CANDIDATE — ran straight out of the
@@ -2034,9 +2160,39 @@ div.image-placeholder-wrapper .image-placeholder {
   hyphens: auto;
 }
 
+.pillar__body {
+  padding: clamp(16px, 2.2vw, 24px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  flex: 1;
+}
+
 .pillar p {
   font-size: var(--type-sm);
   line-height: 1.5;
+  color: inherit;
+}
+
+/* Lock Pillar card header dividers onto one horizontal line across a row via CSS subgrid */
+@media (min-width: 769px) {
+  @supports (grid-template-rows: subgrid) {
+    .pillars.pillars--aligned {
+      row-gap: 0;
+    }
+
+    .pillars.pillars--aligned .pillar {
+      display: grid;
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+      row-gap: 0;
+      margin-block-end: var(--space-sm);
+    }
+
+    .pillars.pillars--aligned .pillar h3 {
+      min-height: 0;
+    }
+  }
 }
 
 .slide--gallery {
@@ -2049,13 +2205,15 @@ div.image-placeholder-wrapper .image-placeholder {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: clamp(20px, 2.5vw, 32px);
-  align-items: start;
+  align-items: stretch;
 }
 
 .gallery__item {
+  height: 100%;
   border: solid var(--color-ink);
   border-width: max(2px, calc(var(--border-width) * 0.7));
   background: var(--color-surface);
+  color: var(--photo-caption-ink, var(--color-surface-ink, var(--color-ink)));
   padding: clamp(8px, 0.9vw, 16px);
   display: flex;
   flex-direction: column;
@@ -2070,24 +2228,19 @@ div.image-placeholder-wrapper .image-placeholder {
   box-shadow: var(--shadow-md);
 }
 
+/* Lock multi-image gallery media slots to a shared 4:3 aspect ratio so rows
+   always terminate on one clean horizontal baseline. */
 .gallery__image {
   width: 100%;
   aspect-ratio: 4 / 3;
   height: auto;
   object-fit: cover;
-  border: solid var(--color-ink);
+  object-position: center;
+  border: solid var(--photo-caption-ink, var(--color-surface-ink, var(--color-ink)));
   border-width: max(2px, calc(var(--border-width) * 0.7));
   background: var(--warm-white);
   transition: transform 200ms cubic-bezier(0.2, 2, 0.4, 1),
               box-shadow 200ms ease;
-}
-
-.gallery__image[data-orientation="portrait"] {
-  aspect-ratio: 3 / 4;
-}
-
-.gallery__image[data-orientation="square"] {
-  aspect-ratio: 1 / 1;
 }
 
 .gallery__image[src$=".svg"],
@@ -2102,14 +2255,26 @@ div.image-placeholder-wrapper .image-placeholder {
   padding: 0;
 }
 
+.gallery__item .image-placeholder-wrapper {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+
+.gallery__item .image-placeholder-wrapper .image-placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
 .gallery__color {
   width: 100%;
-  aspect-ratio: 1 / 1;
-  border: var(--border-width) solid var(--color-ink);
+  aspect-ratio: 4 / 3;
+  border: var(--border-width) solid var(--photo-caption-ink, var(--color-surface-ink, var(--color-ink)));
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
@@ -2117,13 +2282,16 @@ div.image-placeholder-wrapper .image-placeholder {
 .gallery__label {
   font-family: var(--font-mono);
   font-size: 0.95rem;
+  font-weight: 700;
   text-transform: uppercase;
+  color: var(--photo-caption-ink, var(--color-surface-ink, var(--color-ink)));
 }
 
 .gallery__copy {
   font-size: var(--type-sm);
   margin: 0;
   text-wrap: pretty;
+  color: var(--photo-caption-ink, var(--color-surface-ink, var(--color-ink)));
 }
 
 .slide--grid figure {
@@ -2213,8 +2381,8 @@ div.image-placeholder-wrapper .image-placeholder {
 
 .code-card__copy:hover {
   background: var(--color-accent, #feca57);
-  color: #1e1714;
-  border-color: #1e1714;
+  color: var(--color-accent-ink, #1e1714);
+  border-color: var(--color-accent-ink, #1e1714);
 }
 
 .code-card__pre {
@@ -2255,13 +2423,13 @@ div.image-placeholder-wrapper .image-placeholder {
 .slide-table__title {
   padding: 10px 16px;
   background: var(--color-accent, #feca57);
-  border-bottom: 2px solid var(--color-ink, #1e1714);
+  border-bottom: 2px solid var(--warm-black, #1e1714);
   font-family: var(--font-mono);
   font-size: 0.85rem;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--color-ink, #1e1714);
+  color: var(--color-accent-ink, #1e1714);
 }
 
 .slide-table {
@@ -2269,6 +2437,7 @@ div.image-placeholder-wrapper .image-placeholder {
   border-collapse: collapse;
   text-align: left;
   font-size: clamp(0.95rem, 1.35vw, 1.2rem);
+  color: var(--warm-black, #1e1714);
 }
 
 .slide-table th,
@@ -2276,7 +2445,7 @@ div.image-placeholder-wrapper .image-placeholder {
   padding: 12px 16px;
   border-bottom: 1.5px solid rgba(var(--warm-black-rgb), 0.25);
   border-right: 1.5px solid rgba(var(--warm-black-rgb), 0.18);
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .slide-table th:last-child,
@@ -2290,7 +2459,7 @@ div.image-placeholder-wrapper .image-placeholder {
 
 .slide-table thead th {
   background: var(--surface-cream-2, #fbf1e4);
-  border-bottom: 2px solid var(--color-ink, #1e1714);
+  border-bottom: 2px solid var(--warm-black, #1e1714);
   font-family: var(--font-mono);
   font-size: 0.86rem;
   font-weight: 800;
@@ -2322,7 +2491,7 @@ div.image-placeholder-wrapper .image-placeholder {
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .vector-chart__bars {
@@ -2346,7 +2515,7 @@ div.image-placeholder-wrapper .image-placeholder {
   font-family: var(--font-mono);
   font-size: 0.9rem;
   font-weight: 800;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .vector-chart__bar-well {
@@ -2356,14 +2525,14 @@ div.image-placeholder-wrapper .image-placeholder {
   display: flex;
   align-items: flex-end;
   background: rgba(var(--warm-black-rgb), 0.05);
-  border: 2px solid var(--color-ink, #1e1714);
+  border: 2px solid var(--warm-black, #1e1714);
   border-radius: 6px;
   padding: 3px;
 }
 
 .vector-chart__bar-fill {
   width: 100%;
-  border: 2px solid var(--color-ink, #1e1714);
+  border: 2px solid var(--warm-black, #1e1714);
   border-radius: 3px;
   transition: height 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -2374,7 +2543,7 @@ div.image-placeholder-wrapper .image-placeholder {
   font-weight: 700;
   text-transform: uppercase;
   text-align: center;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .vector-chart__hbars {
@@ -2395,13 +2564,13 @@ div.image-placeholder-wrapper .image-placeholder {
   font-size: 0.82rem;
   font-weight: 700;
   text-transform: uppercase;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .vector-chart__hbar-track {
   height: 26px;
   background: rgba(var(--warm-black-rgb), 0.06);
-  border: 2px solid var(--color-ink, #1e1714);
+  border: 2px solid var(--warm-black, #1e1714);
   border-radius: 6px;
   padding: 2px;
   display: flex;
@@ -2409,7 +2578,7 @@ div.image-placeholder-wrapper .image-placeholder {
 }
 
 .vector-chart__hbar-fill {
-  border: 1.5px solid var(--color-ink, #1e1714);
+  border: 1.5px solid var(--warm-black, #1e1714);
   border-radius: 3px;
 }
 
@@ -2419,7 +2588,7 @@ div.image-placeholder-wrapper .image-placeholder {
   font-weight: 800;
   min-width: 48px;
   text-align: right;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .vector-chart__donut-wrap {
@@ -2454,7 +2623,7 @@ div.image-placeholder-wrapper .image-placeholder {
 .vector-chart__swatch {
   width: 16px;
   height: 16px;
-  border: 2px solid var(--color-ink, #1e1714);
+  border: 2px solid var(--warm-black, #1e1714);
   border-radius: 4px;
   flex-shrink: 0;
 }
@@ -2462,12 +2631,12 @@ div.image-placeholder-wrapper .image-placeholder {
 .vector-chart__legend-label {
   flex: 1;
   font-weight: 700;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 .vector-chart__legend-value {
   font-weight: 800;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
 
 /* 4. Video & Lite-Embed Cards */
@@ -2508,7 +2677,7 @@ div.image-placeholder-wrapper .image-placeholder {
   border: 2.5px solid #1e1714;
   border-radius: 999px;
   background: var(--color-accent, #feca57);
-  color: #1e1714;
+  color: var(--color-accent-ink, #1e1714);
   font-family: var(--font-mono);
   font-size: 0.9rem;
   font-weight: 800;
@@ -2527,8 +2696,8 @@ div.image-placeholder-wrapper .image-placeholder {
 .video-card__caption {
   padding: 10px 14px;
   background: var(--warm-white, #fffef7);
-  border-top: 2px solid var(--color-ink, #1e1714);
+  border-top: 2px solid var(--warm-black, #1e1714);
   font-family: var(--font-mono);
   font-size: 0.82rem;
-  color: var(--color-ink, #1e1714);
+  color: var(--warm-black, #1e1714);
 }
