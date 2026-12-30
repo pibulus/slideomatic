@@ -62,7 +62,7 @@ function renderChipPreview(containerEl, rawValue, { currentPhrase = '', caption 
   const seed = cardSeedFor(parsed.phrase);
   const identity = generateMemberIdentity(seed, '', { phrase: parsed.phrase });
   const skin = selectSkin(seed);
-  const avatarUri = buildPassportAvatar(seed, identity.avatarStyle);
+  const avatarUri = buildPassportAvatar(seed, skin.avatarStyle);
   containerEl.innerHTML = renderPassportChip({ identity, skin, avatarUri, caption });
   containerEl.hidden = false;
   return { valid: true, sameAsCurrent: false };
