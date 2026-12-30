@@ -36,7 +36,8 @@ export function formatPasskeyInput(rawValue) {
 		.replace(/[\u00a0\u2010-\u2015]/g, "-")
 		.replace(/[^a-z0-9\s_-]/g, "")
 		.split(SEPARATOR_RE)
-		.filter(Boolean);
+		.filter(Boolean)
+		.slice(0, 4);
 
 	if (words.length === 0) return "";
 	const joined = words.join("-");

@@ -22,9 +22,11 @@ const SQUISH_DURATION_MS = 370;
 const COPY_FLASH_MS = 2200;
 const SHUFFLE_MODULO = 50;
 
-const DEFAULT_STAMPBOOK_URL = "https://vault.talktype.app/stamps";
+const DEFAULT_STAMPBOOK_URL =
+	"https://passport-stamps.pibulus.workers.dev/v1/public/stamps";
 const FLEET_STAMPBOOK_HOST_RE =
-	/(?:^|\.)(?:talktype|ziplist|daysay|drshrink|qrbuddy|promapper|slideomatic|madebypablo)\.app$|(?:^|\.)quickcat\.club$/i;
+	/(?:^|\.)(?:talktype|ziplist|daysay|drshrink|qrbuddy|promapper|slideomatic|madebypablo)\.app$|(?:^|\.)quickcat\.club$|^passport-stamps\.pibulus\.workers\.dev$/i;
+const PUBLIC_SELF_STAMP_APPS = new Set(["daysay", "slideomatic", "arcade"]);
 const STAMPBOOK_PBKDF2_ITERATIONS = 100_000;
 const STAMPBOOK_SALT = "softstack-stampbook-v2:";
 const STAMPBOOK_TTL_MS = 5 * 60 * 1000;
@@ -164,6 +166,7 @@ function resolveSkin(props, shuffleSeed) {
  * @param {HTMLElement} host
  * @param {object} initialProps
  * @param {object} [callbacks]
+ * @param {boolean} [callbacks.disableStampBook]
  * @param {(seed: string, avatarStyle: string) => (string | Promise<string>)} [callbacks.resolveAvatar]
  * @param {(phrase: string) => (boolean | void | Promise<boolean | void>)} [callbacks.onCopy]
  * @param {(info: { skin: object, shuffleSeed: number, cardEl: HTMLElement | null }) => void} [callbacks.onShuffle]
@@ -251,8 +254,12 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		return out;
 	}
 
+	function isStampBookDisabled() {
+		return Boolean(props.disableStampBook || callbacks.disableStampBook);
+	}
+
 	function applySyncedStamps(nextList, key) {
-		if (destroyed || props.isPreview || props.disableStampBook) return;
+		if (destroyed || props.isPreview || isStampBookDisabled()) return;
 		const prev = mergedStamps().join(",");
 		syncedStamps = Array.isArray(nextList) ? nextList : [];
 		syncedStampKey = key || "";
@@ -265,12 +272,13 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	async function requestStampBook() {
 		cancelStampRequest();
 		const seq = stampReqSeq;
-		if (destroyed || props.isPreview) return;
+		if (destroyed || props.isPreview || isStampBookDisabled()) return;
 		const baseUrl = resolveStampBookUrl(props);
 		if (!baseUrl) return;
 		const parsed = parseFourWordPasskey(props.identity?.phrase || "");
 		if (!parsed) return;
 		const appSlug = String(props.appSlug || "").trim().toLowerCase();
+		const isEdgePublicLedger = baseUrl.endsWith("/v1/public/stamps");
 		const initialPropStamps = Array.isArray(props.stamps)
 			? props.stamps
 					.map((s) => (typeof s === "string" ? s.trim().toLowerCase() : ""))
@@ -282,28 +290,44 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		initialPropStamps.sort();
 		let timeoutId = null;
 		try {
-			const key = await stampBookKeyFor(parsed.phrase);
-			if (!key || destroyed || seq !== stampReqSeq || props.isPreview || props.disableStampBook) {
+			const key = isEdgePublicLedger
+				? cardSeedFor(parsed.phrase)
+				: await stampBookKeyFor(parsed.phrase);
+			if (!key || destroyed || seq !== stampReqSeq || props.isPreview || isStampBookDisabled()) {
 				return;
 			}
 			const cached = readCachedStamps(key);
 			if (cached.length) applySyncedStamps(cached, key);
-			const syncToken = `${key}|${initialPropStamps.join(",")}`;
+			const syncToken = `${baseUrl}|${key}|${isEdgePublicLedger ? appSlug : initialPropStamps.join(",")}`;
 			const syncedAt = STAMPBOOK_SYNCED_AT.get(syncToken) || 0;
 			if (syncedAt && Date.now() - syncedAt < STAMPBOOK_TTL_MS) return;
-			const hasWrite = initialPropStamps.length > 0;
 			const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
 			stampAbortController = abortCtrl;
 			if (abortCtrl) {
 				timeoutId = setTimeout(() => abortCtrl.abort(), STAMPBOOK_TIMEOUT_MS);
 			}
-			const res = await fetch(`${baseUrl}/${key}`, {
-				method: hasWrite ? "POST" : "GET",
-				headers: hasWrite ? { "Content-Type": "application/json" } : undefined,
-				body: hasWrite ? JSON.stringify({ apps: initialPropStamps }) : undefined,
-				signal: abortCtrl ? abortCtrl.signal : undefined,
-			});
-			if (!res.ok || destroyed || seq !== stampReqSeq || props.isPreview || props.disableStampBook) {
+			let res;
+			if (isEdgePublicLedger) {
+				const publicApp = PUBLIC_SELF_STAMP_APPS.has(appSlug) ? appSlug : "";
+				res = await fetch(baseUrl, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						phrase: parsed.phrase,
+						...(publicApp ? { app: publicApp } : {}),
+					}),
+					signal: abortCtrl ? abortCtrl.signal : undefined,
+				});
+			} else {
+				const hasWrite = initialPropStamps.length > 0;
+				res = await fetch(`${baseUrl}/${key}`, {
+					method: hasWrite ? "POST" : "GET",
+					headers: hasWrite ? { "Content-Type": "application/json" } : undefined,
+					body: hasWrite ? JSON.stringify({ apps: initialPropStamps }) : undefined,
+					signal: abortCtrl ? abortCtrl.signal : undefined,
+				});
+			}
+			if (!res.ok || destroyed || seq !== stampReqSeq || props.isPreview || isStampBookDisabled()) {
 				return;
 			}
 			const data = await res.json().catch(() => null);
@@ -311,7 +335,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 				destroyed ||
 				seq !== stampReqSeq ||
 				props.isPreview ||
-				props.disableStampBook ||
+				isStampBookDisabled() ||
 				!Array.isArray(data?.stamps)
 			) {
 				return;
@@ -834,14 +858,14 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		update(nextProps = {}) {
 			if (destroyed) return;
 			const prevPreview = Boolean(props.isPreview);
-			const prevDisabled = Boolean(props.disableStampBook);
+			const prevDisabled = isStampBookDisabled();
 			props = { ...props, ...nextProps };
 			const nextSeed = resolveCardSeed(props);
 			const nextStampSig = computeStampSig(props);
 			const seedOrModeChanged =
 				nextSeed !== lastIdentitySeed ||
 				Boolean(props.isPreview) !== prevPreview ||
-				Boolean(props.disableStampBook) !== prevDisabled;
+				isStampBookDisabled() !== prevDisabled;
 			if (seedOrModeChanged) {
 				lastIdentitySeed = nextSeed;
 				shuffleSeed = 0;

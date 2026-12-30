@@ -1,10 +1,10 @@
 # SoftStack Passport v2
 
-One canonical Passport across the SoftStack fleet. One 4-word passkey mints the exact same person, DiceBear face, palette, and holofoil card in every app and every emailed PNG — online or offline, free or paid.
+One canonical Passport across the SoftStack fleet. One 4-word passkey mints the exact same person, DiceBear face, palette, holofoil card, and cross-app Visa Stamp book in every app and every emailed PNG — online or offline, free or paid.
 
 ---
 
-## The Four Non-Negotiable Laws
+## The Five Non-Negotiable Laws
 
 1. **The 4-Word Passkey IS the Passport.**
    - 4 words from the curated 4,096-word bank (`4096⁴ = 281 trillion` combos = 48 bits + 100k PBKDF2 + 5-miss lockout).
@@ -12,19 +12,22 @@ One canonical Passport across the SoftStack fleet. One 4-word passkey mints the 
 2. **Phrase-First Identity (`cardSeedFor(phrase) === getSyncRoomId(phrase)`).**
    - Animal moniker, DiceBear face, palette, and holofoil skin derive **purely from `getSyncRoomId(phrase)`** (`deriveHexHash(normalizedPhrase)`).
    - **`cardSeed` is strictly decoupled from `vaultSeed`:** each app's storage arm keeps its own storage/encryption key derivation without colliding with visual identity.
-3. **One Single-Mode Card — Zero Legacy Props.**
+3. **Cross-Fleet `codeHash` & Stamp Ledger Parity.**
+   - Every server and Worker MUST derive the internal `codeHash` identically using `hashCodeAsync(code, secret)` (`HMAC-SHA256(secret, normalizedCode)`, minimum 32-char `SOFTSTACK_PASSPORT_SECRET`) — **never** bare SHA-256.
+   - The Edge Stamp Ledger shard ID is `HMAC-SHA256(secret, "softstack-stamp-ledger:" + codeHash)` (`stampLedgerIdForCodeHash`), so paid backends (`ledger.js`), free vault apps, and the `madebypablo.app` showcase all converge on the exact same stamp book.
+4. **One Single-Mode Card — Zero Legacy Props.**
    - Preview (`isPreview: true`, meaning **no owned 4-word phrase yet**): front-only holo specimen using canonical `PREVIEW_PHRASE` / `PREVIEW_SEED`. **Zero QR code, zero flip button.**
    - Unlocked (`isPreview: false`): two-faced 3D flippable card:
      - **Front:** Arcade craft (metallic EMV gold chip, diagonal security hatch, subtle foil seal, larger avatar), plain 4-word passkey right on front (tap to copy), minted-on-card `termLabel` / `statusLabel`, and bottom-right `QR ↻` (`≥44×44px`) flip pill.
      - **Back:** Dark charcoal ink plate with magnetic stripe, barcode hairline, scannable pairing QR on warm `#fffef7` quiet-zone tile, plain 4-word passkey, and shared bottom row with **earned-only inline-SVG mascot Visa Stamps** (`stamps.js`) + `Front ↻`.
    - Legacy `revealed`, `showQr`, `face`, masked dots, and ghost-seal modes are deleted.
-4. **Enforce Wrappers & Pixels — Never Trust File Hashes Alone.**
-   - `scripts/vendor.mjs` vendors all 12 canonical files + `manifest.json` and updates `EXPECTED_MANIFEST_SHA256` (failing loud on missing pin files).
-   - `scripts/check.mjs` verifies manifest SHA-256 parity AND runs static wrapper/modal grep-bans against legacy props, hardcoded public-URL QR fallbacks, `:global(.passport-*)` layout overrides, `PREVIEW_VAULT_HASH`, `deriveLegacyPhrase`, and `SS-` UI leaks.
+5. **Enforce Wrappers & Pixels — Never Trust File Hashes Alone.**
+   - `scripts/vendor.mjs` vendors all 15 canonical files + `manifest.json`, syncs `passport-card.css` where configured, and updates `EXPECTED_MANIFEST_SHA256` (failing loud on missing pin files).
+   - `scripts/check.mjs` verifies manifest SHA-256 parity across all 7 registered apps AND runs static wrapper/modal grep-bans against legacy props, hardcoded public-URL QR fallbacks, `:global(.passport-*)` layout overrides, `PREVIEW_VAULT_HASH`, `deriveLegacyPhrase`, and `SS-` UI leaks.
 
 ---
 
-## Canonical Files
+## Canonical Files (15 + `manifest.json`)
 
 | File | Role |
 |---|---|
@@ -32,40 +35,60 @@ One canonical Passport across the SoftStack fleet. One 4-word passkey mints the 
 | `code.js` | Internal server/JWT `SS-` derivation & PBKDF2 helpers ONLY (never rendered on UI) |
 | `palettes.js` | Flexoki-warm pastel palettes |
 | `skins.js` | Modular holo / frame / texture / type / avatar axes |
-| `stamps.js` | Canonical inline-SVG mascot Visa Stamps (`ziplist`, `talktype`, `qrbuddy`, `promapper`, `daysay`, `drshrink`, `arcade`) — earned-only |
+| `stamps.js` | Canonical inline-SVG mascot Visa Stamps (`ziplist`, `talktype`, `qrbuddy`, `promapper`, `daysay`, `drshrink`, `slideomatic`, `arcade`) — earned-only |
 | `avatar.js` | DiceBear + custom avatar upload/compress (imported directly by wrappers, excluded from `index.js` so server callers stay lean) |
-| `card.html.js` | Pure single-mode markup builder (`renderMembershipCard`, `cardStyleFor`) |
-| `card.css` | Self-contained stylesheet (Arcade craft, Safari-safe 3D flip, canonical `<=430px` budget) |
-| `controller.js` | Framework-safe `mountPassportCard(host, props, callbacks)` → `{ update, flip, shuffleSkin, setCopied, getCardEl, destroy }` |
-| `index.js` | Barrel export (everything except `avatar.js`) |
+| `card.html.js` | Pure single-mode markup builder (`renderMembershipCard`, `renderPassportChip`, `cardStyleFor`) |
+| `card.css` | Self-contained stylesheet (Arcade craft, Safari-safe 3D flip, canonical `<=430px` budget, `.passport-chip`) |
+| `controller.js` | Framework-safe `mountPassportCard(host, props, callbacks)` → `{ update, flip, shuffleSkin, setCopied, getCardEl, destroy }`, plus built-in Stamp Book sync via `stampBookUrl` (defaults to `https://passport-stamps.pibulus.workers.dev/v1/public/stamps`) |
+| `passkey-input.js` | Shared 4-word input formatter (`applyPasskeyInputEvent`, `normalizePasskeySubmit`) with live hyphenation, paste cleanup, and 4-word cap |
+| `server-crypto.js` | Web Crypto HMAC-SHA256 `hashCodeAsync`, `hashPasskeyPhraseAsync`, `deriveLicenseCodeFromPhrase`, and AES-256-GCM `sealCheckoutPhraseAsync` / `openCheckoutPhraseAsync` for Bring Your 4 Words |
+| `ledger.js` | Edge Stamp Ledger client (`stampLedgerIdForCodeHash`, `grantPassportStamp`, `movePassportStamp`, `readPassportStamps`) with HMAC-signed requests and 1.5s fail-open timeout |
+| `index.js` | Barrel export (everything except `avatar.js`, `server-crypto.js`, and `ledger.js`) |
 | `test-vectors.json` | Pinned Phrase-First vectors (`Misty Ibis` / `Spearmint`), preview specimen (`Pastel Gecko`), and 43-char longest-phrase stress vector (`Tidy Meerkat`) |
+| `README.md` | This specification |
 | `manifest.json` | SHA-256 of every canonical file above |
+
+---
+
+## Passport Unification & Edge Stamp Ledger
+
+One Passport travels seamlessly across every app in the fleet:
+
+- **Bring Your 4 Words (New Purchase):** Paid apps accept an optional existing 4-word passkey at checkout, seal it with `sealCheckoutPhraseAsync` (AES-256-GCM, 32+ char secret) into the pending checkout, and mint the paid pass under those exact 4 words on Square webhook completion. Decrypt failure fails closed (`conflict`), never silently minting random words.
+- **Unify Apps (Rekey Existing Pass):** Paid apps expose atomic rekey endpoints (`POST /api/passport/rekey`, `POST /api/supporter/rekey`, `rekey-passport`) that move entitlements to another SoftStack app's 4 words, retire the old words/tokens, and call `movePassportStamp` on the Edge Stamp Ledger. Free vault apps (`daysay`, `slideomatic`) migrate encrypted vaults, clear tombstones, and notify `/v1/public/stamps` with `fromPhrase`.
+- **Edge Stamp Ledger (`worker/` → `https://passport-stamps.pibulus.workers.dev`):**
+  - **Signed backend routes:** `POST /v1/stamps/grant`, `POST /v1/stamps/move`, `POST /v1/stamps/list` (HMAC-SHA256 authenticated with `SOFTSTACK_PASSPORT_SECRET`, ±5m/60s skew window).
+  - **Origin-gated public bridge (`POST /v1/public/stamps`):** Serves client-only free apps (`daysay.app`, `slideomatic.app`, `arcade`) and `madebypablo.app` without exposing the shared secret. Enforces strict fleet `Origin` allowlist, per-IP rate limiting (60/15m), 512-byte body cap, and origin-bound free self-stamping (`daysay`, `slideomatic`, `arcade` only — paid stamps are strictly read-only on this endpoint).
 
 ---
 
 ## Fleet Consumers
 
-### Card-Rendering Apps
-- **Wave A (Active v2):** `talktype`, `ziplist`
-- **Wave B (Scheduled):** `qrbuddy`, `promapper`, `daysay`, `drshrink`, `arcade` (CHONK `pibulus-os`)
+### Registered Vendored Apps (7 Active v2)
+- **Paid Supporter Apps:** `talktype`, `ziplist`, `dr_shrink`, `promapper`, `qrbuddy`
+- **Free Vault Apps:** `daysay`, `slideomatic`
 
-### Token-Only / Entitlement Consumers (No Card UI)
-- **Slideomatic** & **StageType** — consume signed SoftStack Passport JWT claims / route allowlists only; do not render the physical card.
+### Additional Fleet Consumers
+- **`madebypablo.app`:** Public Passport showcase (`passport-showcase.js` + `passport-card.css`) — previews any 4-word passkey and displays its live cross-app Visa Stamps read-only via `/v1/public/stamps`.
+- **`arcade` (CHONK `pibulus-os`):** Free stamp consumer.
 
 ---
 
 ## Commands
 
 ```bash
-# Vendor into Wave A apps (leaves Wave B repos untouched):
+# Vendor all 15 canonical files + manifest.json across all 7 registered apps:
+node scripts/vendor.mjs
+
+# Vendor into a subset of apps:
 node scripts/vendor.mjs --apps=talktype,ziplist
 
-# Verify hash parity + wrapper/modal grep-bans for Wave A:
-node scripts/check.mjs --apps=talktype,ziplist
+# Verify hash parity + 23 wrapper/modal grep-bans across the entire fleet:
+node scripts/check.mjs
 
-# Full Wave A audit (check.mjs + TalkType & ZipList suites):
-node scripts/audit.mjs --apps=talktype,ziplist
+# Run distilled primitive + Worker unit tests:
+node scripts/test-distilled.mjs && node --test worker/index.test.mjs
 
-# Full fleet (once Wave B is migrated):
-node scripts/vendor.mjs && node scripts/audit.mjs
+# Full fleet audit (check.mjs + app parity suites):
+node scripts/audit.mjs
 ```

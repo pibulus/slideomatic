@@ -212,13 +212,30 @@ export function isSyncableDeckKey(storageKey) {
   return true;
 }
 
-export function readLocalDecksSnapshot(storage = globalThis.localStorage) {
+export function tombstonesKeyFor(vaultHash = '') {
+  const clean = String(vaultHash || '').trim().toLowerCase();
+  return clean ? `${PASSPORT_TOMBSTONES_KEY}:${clean.slice(0, 16)}` : PASSPORT_TOMBSTONES_KEY;
+}
+
+export function clearLegacyTombstones(storage = globalThis.localStorage) {
+  if (!storage) return;
+  try {
+    storage.removeItem(PASSPORT_TOMBSTONES_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function readLocalDecksSnapshot(storage = globalThis.localStorage, vaultHash = '') {
   const decks = {};
   const deleted = {};
   if (!storage) return { decks, deleted };
 
   try {
-    const rawTomb = storage.getItem(PASSPORT_TOMBSTONES_KEY);
+    const scopedKey = tombstonesKeyFor(vaultHash);
+    const rawTomb =
+      storage.getItem(scopedKey) ||
+      (!vaultHash ? storage.getItem(PASSPORT_TOMBSTONES_KEY) : null);
     if (rawTomb) {
       const parsed = JSON.parse(rawTomb);
       if (parsed && typeof parsed === 'object') {
@@ -258,10 +275,16 @@ export function readLocalDecksSnapshot(storage = globalThis.localStorage) {
   return { decks, deleted };
 }
 
-export function recordDeckTombstone(deckId, deletedAt = Date.now(), storage = globalThis.localStorage) {
+export function recordDeckTombstone(
+  deckId,
+  deletedAt = Date.now(),
+  storage = globalThis.localStorage,
+  vaultHash = '',
+) {
   if (!deckId || !storage) return;
   try {
-    const raw = storage.getItem(PASSPORT_TOMBSTONES_KEY);
+    const key = tombstonesKeyFor(vaultHash);
+    const raw = storage.getItem(key);
     const map = raw ? JSON.parse(raw) : {};
     const next = map && typeof map === 'object' ? { ...map } : {};
     next[deckId] = deletedAt;
@@ -269,7 +292,7 @@ export function recordDeckTombstone(deckId, deletedAt = Date.now(), storage = gl
       .filter(([, ts]) => typeof ts === 'number' && ts > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, MAX_TOMBSTONES);
-    storage.setItem(PASSPORT_TOMBSTONES_KEY, JSON.stringify(Object.fromEntries(entries)));
+    storage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // ignore storage errors
   }
@@ -341,7 +364,11 @@ export function mergeDeckVaultSnapshots(localSnap, remoteSnap) {
   };
 }
 
-export function applyMergedDecksToStorage(merged, storage = globalThis.localStorage) {
+export function applyMergedDecksToStorage(
+  merged,
+  storage = globalThis.localStorage,
+  vaultHash = '',
+) {
   if (!storage || !merged) return;
   const nextDecks = merged.decks || {};
   const nextDeleted = merged.deleted || {};
@@ -368,7 +395,7 @@ export function applyMergedDecksToStorage(merged, storage = globalThis.localStor
   }
 
   try {
-    storage.setItem(PASSPORT_TOMBSTONES_KEY, JSON.stringify(nextDeleted));
+    storage.setItem(tombstonesKeyFor(vaultHash), JSON.stringify(nextDeleted));
   } catch {
     // ignore
   }
@@ -376,24 +403,39 @@ export function applyMergedDecksToStorage(merged, storage = globalThis.localStor
 
 export async function syncDeckVault(
   phrase,
-  { serverUrl = DEFAULT_VAULT_SERVER, storage = globalThis.localStorage, fetchImpl = fetch, maxRetries = 3 } = {},
+  {
+    serverUrl = DEFAULT_VAULT_SERVER,
+    storage = globalThis.localStorage,
+    fetchImpl = fetch,
+    maxRetries = 3,
+    isStale = null,
+  } = {},
 ) {
   const vaultHash = await getDeckVaultHash(phrase);
   let attempt = 0;
 
   while (attempt < maxRetries) {
+    if (isStale?.()) {
+      return { synced: false, skipped: true, pushed: false, receivedRemoteUpdates: false, deckCount: 0, vaultHash };
+    }
     attempt += 1;
     const remote = await loadDeckVaultSnapshot(vaultHash, phrase, { serverUrl, fetchImpl });
-    const local = readLocalDecksSnapshot(storage);
+    if (isStale?.()) {
+      return { synced: false, skipped: true, pushed: false, receivedRemoteUpdates: false, deckCount: 0, vaultHash };
+    }
+    const local = readLocalDecksSnapshot(storage, vaultHash);
     const { merged, localChanged, remoteChanged, receivedRemoteUpdates, deckCount } =
       mergeDeckVaultSnapshots(local, remote.data || { decks: {}, deleted: {} });
 
-    if (localChanged) {
-      applyMergedDecksToStorage(merged, storage);
+    if (!remoteChanged && !remote.notFound) {
+      if (localChanged && !isStale?.()) {
+        applyMergedDecksToStorage(merged, storage, vaultHash);
+      }
+      return { synced: true, pushed: false, receivedRemoteUpdates, deckCount, vaultHash };
     }
 
-    if (!remoteChanged && !remote.notFound) {
-      return { synced: true, pushed: false, receivedRemoteUpdates, deckCount, vaultHash };
+    if (!remote.notFound && !remote.etag) {
+      throw new Error('Deck vault missing conditional write token (ETag) — refusing unsafe overwrite.');
     }
 
     const writeRes = await saveDeckVaultSnapshot(vaultHash, phrase, merged, {
@@ -403,6 +445,17 @@ export async function syncDeckVault(
       fetchImpl,
     });
     if (writeRes.ok) {
+      if (!isStale?.()) {
+        if (localChanged) {
+          applyMergedDecksToStorage(merged, storage, vaultHash);
+        } else {
+          try {
+            storage?.setItem(tombstonesKeyFor(vaultHash), JSON.stringify(merged.deleted || {}));
+          } catch {
+            // ignore
+          }
+        }
+      }
       return { synced: true, pushed: true, receivedRemoteUpdates, deckCount, vaultHash };
     }
     if (!writeRes.conflict) {

@@ -20,14 +20,54 @@ import {
   clearCustomPassportAvatar,
   compressAvatarImageFile,
   qrToDataUrl,
-} from './vendor/passport-runtime.js';
+} from './vendor/passport-runtime.js?v=20261230';
 import {
   PASSPORT_STORAGE_KEY,
   PASSPORT_LAST_SYNC_KEY,
   PASSPORT_AVATAR_KEY,
+  clearLegacyTombstones,
   readLocalDecksSnapshot,
   syncDeckVault,
 } from './passport-vault.js';
+
+const PUBLIC_STAMP_LEDGER_URL = 'https://passport-stamps.pibulus.workers.dev/v1/public/stamps';
+
+function extractPasskeyCandidate(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('#')) {
+    try {
+      const params = new URLSearchParams(trimmed.slice(trimmed.indexOf('#') + 1));
+      const candidate = params.get('phrase') || params.get('unlock') || '';
+      if (candidate) return candidate.trim();
+    } catch {
+      // fall through
+    }
+  }
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes('?')) {
+    try {
+      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://slideomatic.app/${trimmed.replace(/^\/+/, '')}`);
+      const candidate = url.searchParams.get('phrase') || url.searchParams.get('unlock') || '';
+      if (candidate) return candidate.trim();
+    } catch {
+      // fall through
+    }
+  }
+  return trimmed;
+}
+
+function notifyPublicStampMove(fromPhrase, toPhrase) {
+  if (typeof fetch !== 'function' || !toPhrase) return;
+  void fetch(PUBLIC_STAMP_LEDGER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      phrase: toPhrase,
+      app: 'slideomatic',
+      ...(fromPhrase && fromPhrase !== toPhrase ? { fromPhrase } : {}),
+    }),
+  }).catch(() => {});
+}
 
 let modalEl = null;
 let cardStageEl = null;
@@ -44,6 +84,7 @@ let confirmUnlink = false;
 let showUnifyDrawer = false;
 let lastSyncNotice = '';
 let syncDebounceTimer = null;
+let syncGen = 0;
 let onDecksChangedCallback = null;
 
 function renderChipPreview(containerEl, rawValue, { currentPhrase = '', caption = 'Matching Passport' } = {}) {
@@ -282,11 +323,17 @@ function renderModalBody() {
 export async function runPassportSync({ quiet = false } = {}) {
   const phrase = readStoredPhrase();
   if (!phrase || isSyncing) return null;
+  const gen = syncGen;
   isSyncing = true;
   lastSyncError = '';
   renderModalBody();
   try {
-    const result = await syncDeckVault(phrase);
+    const result = await syncDeckVault(phrase, {
+      isStale: () => syncGen !== gen || readStoredPhrase() !== phrase,
+    });
+    if (result?.skipped || syncGen !== gen || readStoredPhrase() !== phrase) {
+      return null;
+    }
     saveLastSyncedAt(new Date().toISOString());
     if (result.receivedRemoteUpdates) {
       window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
@@ -294,7 +341,7 @@ export async function runPassportSync({ quiet = false } = {}) {
     }
     return result;
   } catch (err) {
-    if (!quiet) {
+    if (syncGen === gen && !quiet) {
       lastSyncError = err instanceof Error ? err.message : 'Vault unreachable right now.';
     }
     return null;
@@ -435,7 +482,8 @@ function ensureModalDom() {
 
   linkForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const raw = normalizePasskeySubmit(phraseInput?.value || '');
+    if (isSyncing) return;
+    const raw = extractPasskeyCandidate(normalizePasskeySubmit(phraseInput?.value || ''));
     if (/^SS[- ]/i.test(raw)) {
       if (linkFeedback) {
         linkFeedback.textContent = 'Enter the 4-word passkey (tap Reveal on the other card), not the SS- number.';
@@ -451,6 +499,9 @@ function ensureModalDom() {
       phraseInput?.focus();
       return;
     }
+    clearTimeout(syncDebounceTimer);
+    syncGen += 1;
+    clearLegacyTombstones();
     saveStoredPhrase(parsed.phrase);
     cachedQrPhrase = '';
     cachedQrUrl = '';
@@ -492,7 +543,14 @@ function ensureModalDom() {
     e.preventDefault();
     if (isSyncing) return;
     const oldPhrase = readStoredPhrase();
-    const raw = normalizePasskeySubmit(unifyInput?.value || '');
+    let oldStoredRaw = null;
+    try {
+      oldStoredRaw = localStorage.getItem(PASSPORT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    const prevNotice = lastSyncNotice;
+    const raw = extractPasskeyCandidate(normalizePasskeySubmit(unifyInput?.value || ''));
     if (/^SS[- ]/i.test(raw)) {
       if (unifyFeedback) {
         unifyFeedback.textContent = 'Enter the 4-word passkey (tap Reveal on the other card), not the SS- number.';
@@ -515,6 +573,8 @@ function ensureModalDom() {
       return;
     }
 
+    clearTimeout(syncDebounceTimer);
+    const gen = ++syncGen;
     isSyncing = true;
     lastSyncError = '';
     lastSyncNotice = '';
@@ -528,18 +588,22 @@ function ensureModalDom() {
     try {
       // 1. Pull any remote decks from the current vault first so nothing gets stranded.
       if (oldPhrase) {
-        await syncDeckVault(oldPhrase);
+        await syncDeckVault(oldPhrase, { isStale: () => syncGen !== gen });
       }
+      if (syncGen !== gen) return;
       // 2. Switch to target passkey and push union-merged decks to the target vault.
+      clearLegacyTombstones();
       saveStoredPhrase(parsed.phrase);
       cachedQrPhrase = '';
       cachedQrUrl = '';
-      const result = await syncDeckVault(parsed.phrase);
+      const result = await syncDeckVault(parsed.phrase, { isStale: () => syncGen !== gen });
+      if (result?.skipped || syncGen !== gen) return;
       saveLastSyncedAt(new Date().toISOString());
       if (result.receivedRemoteUpdates) {
         window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
         if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
       }
+      notifyPublicStampMove(oldPhrase, parsed.phrase);
       showUnifyDrawer = false;
       if (unifyInput) unifyInput.value = '';
       if (unifyPreview) {
@@ -548,11 +612,17 @@ function ensureModalDom() {
       }
       lastSyncNotice = 'Unified — decks now sync under this Passport.';
     } catch (err) {
-      // Roll back cleanly if target vault could not be synced.
-      if (oldPhrase) {
-        saveStoredPhrase(oldPhrase);
+      // Roll back cleanly only if no newer action superseded this unify.
+      if (syncGen === gen && oldPhrase) {
+        try {
+          if (oldStoredRaw) localStorage.setItem(PASSPORT_STORAGE_KEY, oldStoredRaw);
+          else saveStoredPhrase(oldPhrase);
+        } catch {
+          saveStoredPhrase(oldPhrase);
+        }
         cachedQrPhrase = '';
         cachedQrUrl = '';
+        lastSyncNotice = prevNotice;
       }
       if (unifyFeedback) {
         unifyFeedback.textContent =
@@ -585,6 +655,9 @@ function ensureModalDom() {
   });
 
   modalEl.querySelector('#som-passport-unlink-yes')?.addEventListener('click', () => {
+    clearTimeout(syncDebounceTimer);
+    syncGen += 1;
+    clearLegacyTombstones();
     saveStoredPhrase('');
     cachedQrPhrase = '';
     cachedQrUrl = '';
@@ -641,11 +714,12 @@ export function initSlideomaticPassport({ onDecksChanged } = {}) {
   });
 
   const fromHash = readFragmentPhrase();
-  if (fromHash) {
+  const current = readStoredPhrase();
+  if (fromHash && (!current || current === fromHash)) {
     saveStoredPhrase(fromHash);
     openPassportModal();
     void runPassportSync();
-  } else if (readStoredPhrase()) {
+  } else if (current) {
     void runPassportSync({ quiet: true });
   }
 

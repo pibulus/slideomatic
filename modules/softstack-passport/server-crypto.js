@@ -50,9 +50,10 @@ function base64UrlToBytes(value) {
 }
 
 export async function hmacSha256Hex(value, secret) {
+	const cleanSecret = String(secret ?? "").trim();
 	const key = await globalThis.crypto.subtle.importKey(
 		"raw",
-		encoder.encode(secret),
+		encoder.encode(cleanSecret),
 		{ name: "HMAC", hash: "SHA-256" },
 		false,
 		["sign"],
@@ -91,7 +92,8 @@ export async function deriveLicenseCodeFromPhrase(phraseOrSeed, secret) {
 /** PBKDF2-SHA256 (100k iterations) passkey hash for indexing & lockouts. */
 export async function hashPasskeyPhraseAsync(phrase, secret) {
 	const parsed = parseFourWordPasskey(phrase);
-	if (!parsed) return "";
+	const cleanSecret = String(secret ?? "").trim();
+	if (!parsed || cleanSecret.length < 32) return "";
 	const keyMaterial = await globalThis.crypto.subtle.importKey(
 		"raw",
 		encoder.encode(kdfInput(parsed.phrase)),
@@ -102,7 +104,7 @@ export async function hashPasskeyPhraseAsync(phrase, secret) {
 	const bits = await globalThis.crypto.subtle.deriveBits(
 		{
 			name: "PBKDF2",
-			salt: encoder.encode(passkeyIndexSalt(secret)),
+			salt: encoder.encode(passkeyIndexSalt(cleanSecret)),
 			iterations: PASSKEY_INDEX_ITERATIONS,
 			hash: "SHA-256",
 		},
@@ -177,6 +179,9 @@ export async function openCheckoutPhraseAsync(sealed, secret) {
 		typeof sealed.iv !== "string" ||
 		typeof sealed.tag !== "string" ||
 		typeof sealed.ct !== "string" ||
+		sealed.iv.length > 32 ||
+		sealed.tag.length > 64 ||
+		sealed.ct.length > 512 ||
 		cleanSecret.length < 32
 	) {
 		return "";
