@@ -268,3 +268,36 @@ export function renderMembershipCard({
 	</div>
 </div>`;
 }
+
+/**
+ * Framework-agnostic live identity preview chip for Unify Apps & Bring Your 4 Words.
+ * Pure HTML matching `.passport-identity-chip` in `card.css` — works in Svelte,
+ * Preact/Fresh, and vanilla ESM with zero Tailwind dependency.
+ */
+export function renderPassportChip({
+	identity,
+	skin,
+	caption = "Matched Passport",
+	avatarUri = "",
+} = {}) {
+	if (!identity || !skin?.palette) return "";
+	const name = escapeHtml(identity.name || "SoftStack Passport");
+	const initials = escapeHtml(identity.initials || "SS");
+	const safeCaption = escapeHtml(caption);
+	const bg = Array.isArray(skin.palette.bg)
+		? skin.palette.bg.join(", ")
+		: "#fffef7, #fbf1e4";
+	const ink = escapeHtml(skin.palette.ink || "#1e1714");
+	const inkSoft = escapeHtml(skin.palette.inkSoft || skin.palette.ink || "#5c514a");
+	const avatar = avatarUri
+		? `<img src="${escapeHtml(avatarUri)}" alt="" class="passport-identity-chip__img" draggable="false" />`
+		: `<span class="passport-identity-chip__initials">${initials}</span>`;
+
+	return `<div class="passport-identity-chip" style="background: linear-gradient(135deg, ${escapeHtml(bg)}); color: ${ink};" aria-live="polite">
+	<div class="passport-identity-chip__avatar">${avatar}</div>
+	<div class="passport-identity-chip__copy">
+		<p class="passport-identity-chip__name">${name}</p>
+		<p class="passport-identity-chip__caption" style="color: ${inkSoft};">${safeCaption}</p>
+	</div>
+</div>`;
+}

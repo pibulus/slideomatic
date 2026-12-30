@@ -7,6 +7,10 @@
 
 import {
   mountPassportCard,
+  renderPassportChip,
+  selectSkin,
+  applyPasskeyInputEvent,
+  normalizePasskeySubmit,
   parseFourWordPasskey,
   cardSeedFor,
   generateMemberIdentity,
@@ -37,8 +41,32 @@ let qrSeq = 0;
 let cachedQrPhrase = '';
 let cachedQrUrl = '';
 let confirmUnlink = false;
+let showUnifyDrawer = false;
+let lastSyncNotice = '';
 let syncDebounceTimer = null;
 let onDecksChangedCallback = null;
+
+function renderChipPreview(containerEl, rawValue, { currentPhrase = '', caption = 'Matching Passport' } = {}) {
+  if (!containerEl) return { valid: false, sameAsCurrent: false };
+  const parsed = parseFourWordPasskey(rawValue);
+  if (!parsed) {
+    containerEl.innerHTML = '';
+    containerEl.hidden = true;
+    return { valid: false, sameAsCurrent: false };
+  }
+  if (currentPhrase && parsed.phrase === currentPhrase) {
+    containerEl.innerHTML = '<p class="som-pass-hint">Already linked to this Passport.</p>';
+    containerEl.hidden = false;
+    return { valid: true, sameAsCurrent: true };
+  }
+  const seed = cardSeedFor(parsed.phrase);
+  const identity = generateMemberIdentity(seed, '', { phrase: parsed.phrase });
+  const skin = selectSkin(seed);
+  const avatarUri = buildPassportAvatar(seed, identity.avatarStyle);
+  containerEl.innerHTML = renderPassportChip({ identity, skin, avatarUri, caption });
+  containerEl.hidden = false;
+  return { valid: true, sameAsCurrent: false };
+}
 
 function readStoredPhrase() {
   try {
@@ -213,7 +241,10 @@ function renderModalBody() {
   const unlinkedEl = modalEl.querySelector('#som-passport-unlinked');
   const linkedEl = modalEl.querySelector('#som-passport-linked');
   const errorEl = modalEl.querySelector('#som-passport-error');
+  const noticeEl = modalEl.querySelector('#som-passport-notice');
   const syncBtn = modalEl.querySelector('#som-passport-sync-btn');
+  const unifyToggle = modalEl.querySelector('#som-passport-unify-toggle');
+  const unifyForm = modalEl.querySelector('#som-passport-unify-form');
   const unlinkTrigger = modalEl.querySelector('#som-passport-unlink-btn');
   const unlinkConfirmRow = modalEl.querySelector('#som-passport-unlink-confirm');
 
@@ -224,9 +255,20 @@ function renderModalBody() {
     errorEl.textContent = lastSyncError || '';
     errorEl.hidden = !lastSyncError;
   }
+  if (noticeEl) {
+    noticeEl.textContent = lastSyncNotice || '';
+    noticeEl.hidden = !lastSyncNotice;
+  }
   if (syncBtn) {
     syncBtn.disabled = isSyncing;
     syncBtn.textContent = isSyncing ? 'Syncing…' : 'Sync now';
+  }
+  if (unifyToggle) {
+    unifyToggle.disabled = isSyncing;
+    unifyToggle.textContent = showUnifyDrawer ? 'Cancel unify' : 'Unify apps';
+  }
+  if (unifyForm) {
+    unifyForm.hidden = !showUnifyDrawer;
   }
   if (unlinkTrigger && unlinkConfirmRow) {
     unlinkTrigger.hidden = confirmUnlink;
@@ -311,6 +353,7 @@ function ensureModalDom() {
             spellcheck="false"
             aria-label="4-word Passport passkey"
           />
+          <div class="som-pass-preview" id="som-passport-link-preview" hidden></div>
           <button type="submit" class="som-pass-btn som-pass-btn--primary">Link Passport</button>
           <p class="som-pass-feedback" id="som-passport-link-feedback" role="status" aria-live="polite"></p>
         </form>
@@ -318,9 +361,29 @@ function ensureModalDom() {
 
       <div class="som-passport-modal__panel" id="som-passport-linked" hidden>
         <p class="som-pass-error" id="som-passport-error" role="alert" hidden></p>
+        <p class="som-pass-notice" id="som-passport-notice" role="status" aria-live="polite" hidden></p>
         <div class="som-pass-actions">
           <button type="button" class="som-pass-btn som-pass-btn--primary" id="som-passport-sync-btn">Sync now</button>
+          <button type="button" class="som-pass-btn som-pass-btn--secondary" id="som-passport-unify-toggle">Unify apps</button>
         </div>
+        <form class="som-passport-modal__drawer" id="som-passport-unify-form" hidden>
+          <p class="som-pass-unify-copy">
+            Move saved decks onto a 4-word Passport from another SoftStack app. Local and vault decks merge safely.
+          </p>
+          <input
+            type="text"
+            id="som-passport-unify-input"
+            class="som-pass-input"
+            placeholder="word-word-word-word"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-label="Target 4-word Passport passkey"
+          />
+          <div class="som-pass-preview" id="som-passport-unify-preview" hidden></div>
+          <button type="submit" class="som-pass-btn som-pass-btn--primary" id="som-passport-unify-submit">Unify onto this key</button>
+          <p class="som-pass-feedback" id="som-passport-unify-feedback" role="status" aria-live="polite"></p>
+        </form>
         <div class="som-pass-unlink">
           <button type="button" class="som-pass-link-btn" id="som-passport-unlink-btn">Unlink this device</button>
           <div class="som-pass-confirm" id="som-passport-unlink-confirm" hidden>
@@ -345,7 +408,15 @@ function ensureModalDom() {
   const linkToggle = modalEl.querySelector('#som-passport-link-toggle');
   const linkForm = modalEl.querySelector('#som-passport-link-form');
   const phraseInput = modalEl.querySelector('#som-passport-phrase-input');
+  const linkPreview = modalEl.querySelector('#som-passport-link-preview');
   const linkFeedback = modalEl.querySelector('#som-passport-link-feedback');
+
+  const unifyToggle = modalEl.querySelector('#som-passport-unify-toggle');
+  const unifyForm = modalEl.querySelector('#som-passport-unify-form');
+  const unifyInput = modalEl.querySelector('#som-passport-unify-input');
+  const unifyPreview = modalEl.querySelector('#som-passport-unify-preview');
+  const unifySubmit = modalEl.querySelector('#som-passport-unify-submit');
+  const unifyFeedback = modalEl.querySelector('#som-passport-unify-feedback');
 
   linkToggle?.addEventListener('click', () => {
     if (!linkForm) return;
@@ -356,13 +427,23 @@ function ensureModalDom() {
     }
   });
 
-  phraseInput?.addEventListener('input', () => {
+  phraseInput?.addEventListener('input', (e) => {
+    const formatted = applyPasskeyInputEvent(e);
+    renderChipPreview(linkPreview, formatted, { caption: 'Matching Passport' });
     if (linkFeedback && linkFeedback.textContent) linkFeedback.textContent = '';
   });
 
   linkForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const parsed = parseFourWordPasskey(phraseInput?.value || '');
+    const raw = normalizePasskeySubmit(phraseInput?.value || '');
+    if (/^SS[- ]/i.test(raw)) {
+      if (linkFeedback) {
+        linkFeedback.textContent = 'Enter the 4-word passkey (tap Reveal on the other card), not the SS- number.';
+      }
+      phraseInput?.focus();
+      return;
+    }
+    const parsed = parseFourWordPasskey(raw);
     if (!parsed) {
       if (linkFeedback) {
         linkFeedback.textContent = 'Enter 4 valid SoftStack Passport words.';
@@ -374,11 +455,119 @@ function ensureModalDom() {
     cachedQrPhrase = '';
     cachedQrUrl = '';
     lastSyncError = '';
+    lastSyncNotice = '';
     confirmUnlink = false;
     if (phraseInput) phraseInput.value = '';
+    if (linkPreview) {
+      linkPreview.innerHTML = '';
+      linkPreview.hidden = true;
+    }
     if (linkForm) linkForm.hidden = true;
     renderModalBody();
     await runPassportSync();
+  });
+
+  unifyToggle?.addEventListener('click', () => {
+    showUnifyDrawer = !showUnifyDrawer;
+    confirmUnlink = false;
+    lastSyncError = '';
+    if (unifyFeedback) unifyFeedback.textContent = '';
+    renderModalBody();
+    if (showUnifyDrawer && unifyInput) {
+      setTimeout(() => unifyInput.focus(), 20);
+    }
+  });
+
+  unifyInput?.addEventListener('input', (e) => {
+    const formatted = applyPasskeyInputEvent(e);
+    const state = renderChipPreview(unifyPreview, formatted, {
+      currentPhrase: readStoredPhrase(),
+      caption: 'Unifies onto this Passport',
+    });
+    if (unifySubmit) unifySubmit.disabled = isSyncing || state.sameAsCurrent;
+    if (unifyFeedback && unifyFeedback.textContent) unifyFeedback.textContent = '';
+  });
+
+  unifyForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (isSyncing) return;
+    const oldPhrase = readStoredPhrase();
+    const raw = normalizePasskeySubmit(unifyInput?.value || '');
+    if (/^SS[- ]/i.test(raw)) {
+      if (unifyFeedback) {
+        unifyFeedback.textContent = 'Enter the 4-word passkey (tap Reveal on the other card), not the SS- number.';
+      }
+      unifyInput?.focus();
+      return;
+    }
+    const parsed = parseFourWordPasskey(raw);
+    if (!parsed) {
+      if (unifyFeedback) unifyFeedback.textContent = 'Enter 4 valid SoftStack Passport words.';
+      unifyInput?.focus();
+      return;
+    }
+    if (oldPhrase && parsed.phrase === oldPhrase) {
+      if (unifyFeedback) unifyFeedback.textContent = 'Already linked to this Passport.';
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (unifyFeedback) unifyFeedback.textContent = 'Go online to unify decks onto another Passport.';
+      return;
+    }
+
+    isSyncing = true;
+    lastSyncError = '';
+    lastSyncNotice = '';
+    if (unifyFeedback) unifyFeedback.textContent = '';
+    if (unifySubmit) {
+      unifySubmit.disabled = true;
+      unifySubmit.textContent = 'Unifying & syncing…';
+    }
+    renderModalBody();
+
+    try {
+      // 1. Pull any remote decks from the current vault first so nothing gets stranded.
+      if (oldPhrase) {
+        await syncDeckVault(oldPhrase);
+      }
+      // 2. Switch to target passkey and push union-merged decks to the target vault.
+      saveStoredPhrase(parsed.phrase);
+      cachedQrPhrase = '';
+      cachedQrUrl = '';
+      const result = await syncDeckVault(parsed.phrase);
+      saveLastSyncedAt(new Date().toISOString());
+      if (result.receivedRemoteUpdates) {
+        window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
+        if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
+      }
+      showUnifyDrawer = false;
+      if (unifyInput) unifyInput.value = '';
+      if (unifyPreview) {
+        unifyPreview.innerHTML = '';
+        unifyPreview.hidden = true;
+      }
+      lastSyncNotice = 'Unified — decks now sync under this Passport.';
+    } catch (err) {
+      // Roll back cleanly if target vault could not be synced.
+      if (oldPhrase) {
+        saveStoredPhrase(oldPhrase);
+        cachedQrPhrase = '';
+        cachedQrUrl = '';
+      }
+      if (unifyFeedback) {
+        unifyFeedback.textContent =
+          err instanceof Error
+            ? `${err.message} Kept your current passkey intact.`
+            : 'Could not reach the vault — kept your current passkey intact.';
+      }
+    } finally {
+      isSyncing = false;
+      if (unifySubmit) {
+        unifySubmit.disabled = false;
+        unifySubmit.textContent = 'Unify onto this key';
+      }
+      renderModalBody();
+    }
   });
 
   modalEl.querySelector('#som-passport-sync-btn')?.addEventListener('click', () => {
@@ -400,7 +589,9 @@ function ensureModalDom() {
     cachedQrPhrase = '';
     cachedQrUrl = '';
     lastSyncError = '';
+    lastSyncNotice = '';
     confirmUnlink = false;
+    showUnifyDrawer = false;
     if (cardController) cardController.flip('front');
     renderModalBody();
   });
@@ -418,6 +609,8 @@ export function openPassportModal() {
   ensureModalDom();
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   confirmUnlink = false;
+  showUnifyDrawer = false;
+  lastSyncNotice = '';
   modalEl.removeAttribute('inert');
   modalEl.setAttribute('aria-hidden', 'false');
   modalEl.classList.add('is-open');

@@ -463,6 +463,7 @@
 	gap: 0.35rem;
 	width: 100%;
 	min-width: 0;
+	min-height: 15px;
 	margin: 0;
 	padding-bottom: 0.18rem;
 	border-bottom: 1px solid rgba(30, 23, 20, 0.12);
@@ -878,6 +879,18 @@
 	flex-wrap: wrap;
 }
 
+.passport-stamps:has(> :nth-child(6)) {
+	gap: 0.14rem;
+	flex-wrap: nowrap;
+}
+
+.passport-stamps:has(> :nth-child(6)) .passport-stamp {
+	width: 15px;
+	height: 15px;
+	border-radius: 4px;
+	padding: 1px;
+}
+
 .passport-stamp {
 	display: inline-grid;
 	place-items: center;
@@ -907,6 +920,7 @@
 }
 
 .passport-back-btn {
+	position: relative;
 	appearance: none;
 	flex: 0 0 auto;
 	cursor: pointer;
@@ -929,6 +943,12 @@
 	box-shadow: 0 2px 0 rgba(0, 0, 0, 0.42);
 	touch-action: manipulation;
 	transition: transform 130ms ease, background-color 140ms ease, box-shadow 130ms ease;
+}
+
+.passport-back-btn::after {
+	content: "";
+	position: absolute;
+	inset: -6px;
 }
 
 .passport-back-btn:hover {
@@ -1086,4 +1106,66 @@
 		padding: 0.22rem;
 		border-radius: 0.52rem;
 	}
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   IDENTITY PREVIEW CHIP (Unify Apps & Bring Your 4 Words — zero Tailwind)
+   ══════════════════════════════════════════════════════════════════════════ */
+.passport-identity-chip {
+	display: flex;
+	align-items: center;
+	gap: 0.625rem;
+	padding: 0.5rem 0.75rem;
+	border: 2px solid #1e1714;
+	border-radius: 0.75rem;
+	box-shadow: 2px 2px 0 #1e1714;
+	text-align: left;
+}
+
+.passport-identity-chip__avatar {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	overflow: hidden;
+	border: 1.5px solid #1e1714;
+	border-radius: 0.5rem;
+	background: #fffef7;
+}
+
+.passport-identity-chip__img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.passport-identity-chip__initials {
+	font-size: 0.75rem;
+	font-weight: 900;
+	color: #1e1714;
+}
+
+.passport-identity-chip__copy {
+	min-width: 0;
+	flex: 1 1 auto;
+	line-height: 1.25;
+}
+
+.passport-identity-chip__name {
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 0.75rem;
+	font-weight: 900;
+}
+
+.passport-identity-chip__caption {
+	margin: 0.1rem 0 0;
+	font-size: 0.6875rem;
+	font-weight: 700;
+	line-height: 1.3;
 }

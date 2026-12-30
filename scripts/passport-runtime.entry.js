@@ -15,6 +15,12 @@ import {
   generateMemberIdentity,
 } from '../modules/softstack-passport/identity.js';
 import { mountPassportCard } from '../modules/softstack-passport/controller.js';
+import { renderPassportChip } from '../modules/softstack-passport/card.html.js';
+import { selectSkin } from '../modules/softstack-passport/skins.js';
+import {
+  applyPasskeyInputEvent,
+  normalizePasskeySubmit,
+} from '../modules/softstack-passport/passkey-input.js';
 import {
   buildPassportAvatar,
   readCustomPassportAvatar,
@@ -39,6 +45,10 @@ export async function qrToDataUrl(url) {
 
 export {
   mountPassportCard,
+  renderPassportChip,
+  selectSkin,
+  applyPasskeyInputEvent,
+  normalizePasskeySubmit,
   generatePassphrase,
   normalizePassphrase,
   parseFourWordPasskey,

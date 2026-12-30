@@ -4,11 +4,13 @@
 
 export * from "./code.js";
 export * from "./identity.js";
+export * from "./passkey-input.js";
 export * from "./palettes.js";
 export * from "./skins.js";
 export * from "./stamps.js";
 export * from "./card.html.js";
 export * from "./controller.js";
-// `avatar.js` is intentionally not re-exported: it pulls `@dicebear/*`, and
-// server-side callers of this index (edge functions, token verifiers) do not
-// need DiceBear. Card wrappers and email PNG generators import `avatar.js` directly.
+// `avatar.js`, `ledger.js`, and `server-crypto.js` are intentionally NOT
+// re-exported here: `avatar.js` pulls `@dicebear/*` (keeps initial client
+// bundles and server verifiers light), while `ledger.js` and `server-crypto.js`
+// are server-only Web Crypto modules. Import them directly where needed.

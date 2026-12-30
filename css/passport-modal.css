@@ -210,6 +210,45 @@
   cursor: wait;
 }
 
+.som-pass-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.som-pass-unify-copy {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: rgba(30, 23, 20, 0.76);
+}
+
+.som-pass-preview[hidden] {
+  display: none;
+}
+
+.som-pass-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #6f6158;
+}
+
+.som-pass-notice {
+  margin: 0;
+  padding: 0.45rem 0.7rem;
+  border-radius: 10px;
+  background: #f3ede0;
+  border: 1.5px solid rgba(30, 23, 20, 0.25);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #1e1714;
+}
+
+.som-pass-notice[hidden] {
+  display: none;
+}
+
 .som-pass-feedback,
 .som-pass-error {
   margin: 0;
