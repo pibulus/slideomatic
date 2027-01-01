@@ -149,10 +149,15 @@ export function createStampLedgerClient({
 			const data = await res.json().catch(() => null);
 			if (data?.revokeOk === false) {
 				console.warn(
-					`[StampLedger:${app}] Destination stamp moved but source revoke did not confirm.`,
+					`[StampLedger:${app}] Destination stamp moved but source revoke is pending reconciliation.`,
 				);
 			}
-			return Array.isArray(data?.stamps) ? data.stamps : null;
+			if (!Array.isArray(data?.stamps)) return null;
+			return {
+				stamps: data.stamps,
+				revokeOk: data.revokeOk !== false,
+				pendingMoves: Array.isArray(data?.pendingMoves) ? data.pendingMoves : [],
+			};
 		} catch {
 			return null;
 		}
@@ -181,7 +186,7 @@ export function createStampLedgerClient({
 		const ledgerId = await stampLedgerIdForCodeHash(codeHash, signingSecret);
 		if (!ledgerId) return fallback;
 
-		const stamps = await callLedger({
+		const result = await callLedger({
 			method: "POST",
 			pathname: `/v1/stamps/${ledgerId}/grant`,
 			body: { app: appOverride },
@@ -189,10 +194,16 @@ export function createStampLedgerClient({
 			baseUrl,
 			fetchImpl,
 		});
-		return normalizeStamps(stamps || fallback, appOverride);
+		return normalizeStamps(result?.stamps || fallback, appOverride);
 	}
 
-	async function move({
+	/**
+	 * Move a stamp and report reconciliation completion separately from the
+	 * entitlement stamps. `pending` means the destination stamp is recorded
+	 * (or fallback entitlement preserved) while the source revoke is still
+	 * outstanding; retry later / rely on the worker's durable reconciliation.
+	 */
+	async function moveDetailed({
 		fromCodeHash,
 		toCodeHash,
 		app: appOverride = app,
@@ -202,16 +213,22 @@ export function createStampLedgerClient({
 		fetchImpl = fetch,
 	} = {}) {
 		const fallback = normalizeStamps([...fallbackStamps, appOverride], appOverride);
-		if (!toCodeHash) return fallback;
+		const pendingResult = (pendingMoves = []) => ({
+			stamps: fallback,
+			completed: false,
+			pending: true,
+			pendingMoves,
+		});
+		if (!toCodeHash) return pendingResult();
 		const signingSecret = resolveSecret(secret);
 		const toId = await stampLedgerIdForCodeHash(toCodeHash, signingSecret);
-		if (!toId) return fallback;
+		if (!toId) return pendingResult();
 		const fromId =
 			fromCodeHash && fromCodeHash !== toCodeHash
 				? await stampLedgerIdForCodeHash(fromCodeHash, signingSecret)
 				: "";
 
-		const stamps = await callLedger({
+		const result = await callLedger({
 			method: "POST",
 			pathname: `/v1/stamps/${toId}/move`,
 			body: { app: appOverride, ...(fromId ? { fromId } : {}) },
@@ -219,7 +236,19 @@ export function createStampLedgerClient({
 			baseUrl,
 			fetchImpl,
 		});
-		return normalizeStamps(stamps || fallback, appOverride);
+		if (!result) return pendingResult();
+		const pending = !result.revokeOk || result.pendingMoves.length > 0;
+		return {
+			stamps: normalizeStamps(result.stamps, appOverride),
+			completed: !pending,
+			pending,
+			pendingMoves: result.pendingMoves,
+		};
+	}
+
+	async function move(options = {}) {
+		const { stamps } = await moveDetailed(options);
+		return stamps;
 	}
 
 	async function read({
@@ -233,5 +262,5 @@ export function createStampLedgerClient({
 		return grant({ codeHash, app: appOverride, secret, baseUrl, fetchImpl });
 	}
 
-	return { grant, move, read };
+	return { grant, move, moveDetailed, read };
 }
