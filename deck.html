@@ -30,7 +30,7 @@
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Slide-o-Matic logo art with the line Slideshows that don't suck." />
+    <meta property="og:image:alt" content="Slide-o-Matic logo art with the line Write the talk. Feel the room." />
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
@@ -39,7 +39,7 @@
     <meta name="twitter:title" content="Slide-o-Matic Deck" />
     <meta name="twitter:description" content="A deck made with Slide-o-Matic, the playful local-first slideshow builder." />
     <meta name="twitter:image" content="https://slideomatic.app/og-image.jpg" />
-    <meta name="twitter:image:alt" content="Slide-o-Matic logo art with the line Slideshows that don't suck." />
+    <meta name="twitter:image:alt" content="Slide-o-Matic logo art with the line Write the talk. Feel the room." />
 
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -576,24 +576,35 @@
         <p class="cheat-console__hint" id="cheat-console-hint">
           Describe an idea in plain language to draft a single slide or an 8-slide starter deck. Voice recordings, prompts and selected images go through Slide-o-Matic to Google for processing. A personal key in <strong>Deck settings (S)</strong> bills requests to your own Google quota.
         </p>
-        <div class="cheat-console__prompt-wrap">
-          <textarea
-            id="cheat-console-prompt"
-            class="cheat-console__textarea"
-            rows="4"
-            placeholder="e.g. a presentation about brutalist architecture — who built it, why people hate it, and why it's having a comeback"
-            aria-label="Slide or deck prompt"
-            aria-describedby="cheat-console-hint cheat-console-status"
-          ></textarea>
-          <button
-            type="button"
-            class="cheat-console__mic"
-            id="cheat-console-dictate"
-            aria-label="Dictate prompt"
-            title="Dictate prompt"
-          >
-            <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
-          </button>
+        <div class="cheat-console__compose">
+          <div class="cheat-console__said-col">
+            <span class="voice-handoff__label" id="cheat-voice-said-label" hidden>What you said</span>
+            <div class="cheat-console__prompt-wrap">
+              <textarea
+                id="cheat-console-prompt"
+                class="cheat-console__textarea"
+                rows="4"
+                placeholder="e.g. a presentation about brutalist architecture — who built it, why people hate it, and why it's having a comeback"
+                aria-label="Slide or deck prompt"
+                aria-describedby="cheat-console-hint cheat-console-status"
+              ></textarea>
+              <button
+                type="button"
+                class="cheat-console__mic"
+                id="cheat-console-dictate"
+                aria-label="Dictate prompt"
+                title="Dictate prompt"
+              >
+                <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
+              </button>
+            </div>
+            <button type="button" class="voice-handoff__take" id="cheat-voice-download" hidden>Download take</button>
+          </div>
+          <div class="cheat-console__handoff-col" id="cheat-voice-handoff" hidden>
+            <span class="voice-handoff__label" id="cheat-voice-titles-label">Titles it becomes</span>
+            <div class="voice-handoff__titles" id="cheat-voice-titles" role="list"></div>
+            <p class="voice-handoff__note" id="cheat-voice-note">Tap a title to draft the deck under that name. The take stays available to rescue your funny line.</p>
+          </div>
         </div>
         <div class="cheat-console__options" id="cheat-console-options" hidden>
           <label class="cheat-console__replace-toggle">

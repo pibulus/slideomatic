@@ -1,9 +1,9 @@
 [
   {
     "type": "title",
-    "eyebrow": "Manifesto",
-    "title": "A Manifesto About Something",
-    "subtitle": "Replace this with the thing you actually believe. Decks don't have to be polite. (Try switching Theme → Vaporwave or Gameboy in the drawer.)",
+    "eyebrow": "The Weird One · a six-beat argument",
+    "title": "Every suburb deserves a terrible band.",
+    "subtitle": "A real argument you can arrow through, then steal for the thing you actually believe.",
     "media": [
       {
         "image": {
@@ -14,53 +14,48 @@
     ]
   },
   {
-    "type": "quote",
-    "badge": "The thesis",
-    "quote": "Put your boldest sentence here and make it enormous. No hedging. No 'I think maybe'.",
-    "attribution": "The Management"
-  },
-  {
     "type": "standard",
-    "badge": "The rules",
-    "headline": "Five rules, delivered deadpan",
+    "badge": "The claim",
+    "headline": "A bad band is civic infrastructure.",
     "body": [
-      "1. The first rule, stated like it's obvious.",
-      "2. The second rule, slightly unhinged.",
-      "3. The third rule, suspiciously specific.",
-      "4. The fourth rule, contradicts rule one on purpose.",
-      "5. There is no fifth rule. (There is.)"
+      "Every suburb needs one room where somebody is allowed to be bad at something in public.",
+      "The garage band is that room. It costs nothing, and it gives the whole street something to talk about."
     ],
     "image": {
       "src": "images/vintage-diy-zine-covers-and-punk-posters.jpg",
       "alt": "DIY punk zine covers and posters"
-    },
+    }
+  },
+  {
+    "type": "standard",
+    "badge": "The proof",
+    "headline": "Nobody remembers the perfect night.",
+    "body": [
+      "They remember the PA cutting out halfway through the second song.",
+      "They remember the drummer's mum clapping the loudest.",
+      "A polished demo is a business card. A terrible gig is a memory."
+    ],
     "font": "mono"
   },
   {
-    "type": "grid",
-    "badge": "The vibe matrix",
-    "headline": "Chaos, order, and whatever this is",
-    "items": [
-      { "color": "#F472B6", "label": "Chaos" },
-      { "color": "#34D399", "label": "Order" },
-      { "color": "#FBBF24", "label": "Both" },
-      { "color": "#818CF8", "label": "Neither" }
-    ]
+    "type": "quote",
+    "badge": "The turn",
+    "quote": "Good bands move away.",
+    "attribution": "The Management"
   },
   {
-    "type": "typeface",
-    "badge": "Fin",
-    "headline": "THE END (OR IS IT)",
-    "body": "Pixel font, full volume, zero shame. End on the wink.",
-    "font": "pixel",
-    "samples": [
-      { "font": "Press Start 2P, monospace", "text": "GAME OVER? CONTINUE?" }
+    "type": "standard",
+    "badge": "The concession",
+    "headline": "That's not a loss. That's the export model.",
+    "body": [
+      "The suburb makes the band. The band leaves and sends postcards.",
+      "The next kid finds the same garage and plugs in."
     ]
   },
   {
     "type": "title",
-    "eyebrow": "One of us",
-    "title": "Join the conspiracy",
-    "subtitle": "Your link goes here. No refunds. No regrets. Bring snacks."
+    "eyebrow": "The ask",
+    "title": "Don't mourn the noise. Make more of it.",
+    "subtitle": "Borrow the shape — claim, proof, turn, concession, ask — and make it yours."
   }
 ]

@@ -44,7 +44,9 @@ test('finding 07: UI stops promising unavailable Passport privileges and pricing
   assert.ok(!modal.includes('Checkout opens soon'));
   assert.ok(!modal.includes('Permanent share links'));
   assert.ok(!modal.includes('Voice-to-slide &amp; custom theme tools'));
-  assert.ok(modal.includes('Deck Vault sync only'));
+  assert.ok(modal.includes('Sync saved decks'));
+  assert.ok(modal.includes('Use my four words'));
+  assert.ok(!modal.includes('passkey'));
 
   const shareModal = read('modules/share-modal.js');
   assert.ok(!shareModal.includes('unlocked'));

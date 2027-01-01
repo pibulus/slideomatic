@@ -46,7 +46,7 @@ function normalizeWords(raw) {
 
 export async function getDeckVaultHash(rawPhrase) {
   const phrase = normalizeWords(rawPhrase);
-  if (!phrase) throw new Error('Invalid 4-word passkey.');
+  if (!phrase) throw new Error('Enter four valid Passport words.');
   const enc = new TextEncoder();
   const baseKey = await globalThis.crypto.subtle.importKey(
     'raw',

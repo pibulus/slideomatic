@@ -32,7 +32,7 @@
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Slide-o-Matic logo art with the line Slideshows that don't suck." />
+    <meta property="og:image:alt" content="Slide-o-Matic logo art with the line Write the talk. Feel the room." />
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
@@ -41,7 +41,7 @@
     <meta name="twitter:title" content="Slide-o-Matic - Slideshows That Don't Suck" />
     <meta name="twitter:description" content="A simple way to make a slideshow and share it. A title, an image, a few words, it stays out of the way and the link's ready when you are. No login, nothing to install." />
     <meta name="twitter:image" content="https://slideomatic.app/og-image.jpg" />
-    <meta name="twitter:image:alt" content="Slide-o-Matic logo art with the line Slideshows that don't suck." />
+    <meta name="twitter:image:alt" content="Slide-o-Matic logo art with the line Write the talk. Feel the room." />
 
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -125,13 +125,16 @@
       <!-- ===== HERO SECTION ===== -->
       <section class="landing__hero">
         <div class="landing__intro">
-          <p class="landing__eyebrow">Local-first slide builder</p>
+          <p class="landing__eyebrow">For people who have to stand up</p>
           <h1 class="landing__title landing__title--main">Slide-o-Matic</h1>
-          <p class="landing__title landing__title--sub">Slideshows that don't suck</p>
+          <p class="landing__title landing__title--sub">Write the talk. Feel the room.</p>
           <p class="landing__subtitle">
-            Pick a layout, type the words, drop in photos, stack vertical frames, and hit share. Decks and images stay in this browser until you choose to share or use an AI feature—no account, no lock-in.
+            Drafts save in this browser. No account needed.
           </p>
-          <p class="landing__subtitle">
+          <p class="landing__subtitle landing__subtitle--note">
+            Start from a playable argument, speak a scrappy idea, or open a blank stage — then pace it like you're standing up to deliver.
+          </p>
+          <p class="landing__subtitle landing__subtitle--note">
             <a href="privacy.html">What leaves the browser →</a>
           </p>
         </div>
@@ -139,38 +142,48 @@
         <div class="start-deck">
           <div class="resume-bar" id="resume-bar" hidden>
             <button class="resume-bar__btn" type="button" data-action="resume">
-              <span class="resume-bar__kicker">Pick up where you left off</span>
+              <span class="resume-bar__kicker">Last deck · pick up where you left off</span>
               <span class="resume-bar__name" id="resume-bar-name">Resume deck</span>
             </button>
           </div>
 
-          <div class="start-deck__grid">
-            <a class="start-card start-card--blank" href="deck.html#deck=new&open=edit">
-              <span class="start-card__head">
-                <span class="start-card__kicker">Fresh canvas</span>
-              </span>
-              <span class="start-card__name">Start blank</span>
-              <span class="start-card__desc">Jump into slide 1. Auto-saves locally the moment text lands.</span>
-            </a>
-
-            <a class="start-card start-card--voice" href="deck.html#deck=new&open=voice">
-              <span class="start-card__head">
-                <span class="start-card__kicker">Voice to deck</span>
-                <span class="start-card__icon" aria-hidden="true">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
+          <div class="launch-stage">
+            <div class="launch-actions">
+              <a class="start-card start-card--blank" href="deck.html#deck=new&open=edit">
+                <span class="start-card__head">
+                  <span class="start-card__kicker">Fresh canvas</span>
                 </span>
-              </span>
-              <span class="start-card__name">Speak a deck</span>
-              <span class="start-card__desc">Talk out a rough idea and watch a starter deck take shape.</span>
-            </a>
+                <span class="start-card__name">Start blank</span>
+                <span class="start-card__desc">Jump into slide 1. Drafts save in this browser the moment text lands.</span>
+              </a>
 
-            <button class="start-card start-card--guide" type="button" data-action="open-demo">
-              <span class="start-card__head">
-                <span class="start-card__kicker">Interactive tour · 9 slides</span>
-              </span>
-              <span class="start-card__name">Take the tour</span>
-              <span class="start-card__desc">Feel keyboard flow, vertical frames, and theme swaps in 30 seconds.</span>
-            </button>
+              <a class="start-card start-card--voice" href="deck.html#deck=new&open=voice">
+                <span class="start-card__head">
+                  <span class="start-card__kicker">Voice to deck</span>
+                  <span class="start-card__icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
+                  </span>
+                </span>
+                <span class="start-card__name">Speak a deck</span>
+                <span class="start-card__desc">Talk out a scrappy idea and watch it become titles and a deck you can pace.</span>
+              </a>
+            </div>
+
+            <section class="talk-demo" id="talk-demo" aria-label="Playable example: Every suburb deserves a terrible band">
+              <header class="talk-demo__top">
+                <span class="talk-demo__eyebrow">Playable example · The Weird One</span>
+                <span class="talk-demo__counter" aria-live="polite"><span data-talk-index>1</span> / <span data-talk-total>6</span></span>
+              </header>
+              <div class="talk-demo__stage" id="talk-demo-stage" tabindex="0" role="group" aria-roledescription="slide" aria-live="polite"></div>
+              <footer class="talk-demo__controls">
+                <div class="talk-demo__nav">
+                  <button type="button" class="talk-demo__arrow" id="talk-demo-prev" aria-label="Previous beat" disabled>←</button>
+                  <button type="button" class="talk-demo__arrow" id="talk-demo-next" aria-label="Next beat">→</button>
+                  <span class="talk-demo__hint">Arrow keys work too</span>
+                </div>
+                <button type="button" class="talk-demo__use" id="talk-demo-use" data-use-structure="templates/the-weird-one.json">Use this structure</button>
+              </footer>
+            </section>
           </div>
 
           <div class="template-row" aria-label="Starter templates">
@@ -188,7 +201,7 @@
                 <span>Show &amp; Tell</span>
                 <span class="template-pill__meta">6</span>
               </a>
-              <a class="template-pill template-pill--weird" href="deck.html#slides=templates/the-weird-one&open=edit" title="Bold thesis, five deadpan rules, and a pixel-font finale">
+              <a class="template-pill template-pill--weird" href="deck.html#slides=templates/the-weird-one&open=edit" title="A six-beat argument: claim → proof → turn → concession → ask">
                 <span>The Weird One</span>
                 <span class="template-pill__meta">6</span>
               </a>
@@ -197,6 +210,7 @@
 
           <div class="start-deck__utility">
             <p class="start-deck__reassurance">Free · No sign-up · .sld &amp; PDF export</p>
+            <button class="link-button start-deck__tour" type="button" data-action="open-demo">Take the interactive tour · 9 slides</button>
           </div>
           <input type="file" id="upload-input" aria-label="Import .sld deck file" accept=".sld,.som,.deck,.json,application/json" style="display: none;" />
         </div>
@@ -334,6 +348,49 @@
       let pastePreviousFocus = null;
       let deckShelfCache = [];
 
+      const TALK_DEMO_BEATS = [
+        {
+          kind: 'title',
+          eyebrow: 'The claim',
+          title: 'Every suburb deserves a terrible band.',
+          body: 'A real argument in six beats. Arrow through it — then use the shape for something you believe.',
+          media: 'images/riso-weird-ufo.webp',
+          alt: 'Riso flying saucer beaming up a smiling retro CRT computer monitor',
+        },
+        {
+          kind: 'standard',
+          eyebrow: 'The proof',
+          title: 'A bad band is civic infrastructure.',
+          body: 'One room where somebody is allowed to be bad at something in public. The garage band is that room.',
+        },
+        {
+          kind: 'standard',
+          eyebrow: 'The proof',
+          title: 'Nobody remembers the perfect night.',
+          body: 'They remember the PA cutting out halfway through the second song. They remember the drummer’s mum clapping loudest.',
+        },
+        {
+          kind: 'quote',
+          eyebrow: 'The turn',
+          quote: 'Good bands move away.',
+          attribution: 'The Management',
+          body: 'That’s not a loss. That’s the export model.',
+        },
+        {
+          kind: 'standard',
+          eyebrow: 'The concession',
+          title: 'The suburb makes the band. The band leaves.',
+          body: 'It sends postcards. The next kid finds the same garage and plugs in.',
+        },
+        {
+          kind: 'title',
+          eyebrow: 'The ask',
+          title: 'Don’t mourn the noise. Make more of it.',
+          body: 'Borrow the shape: claim → proof → turn → concession → ask.',
+        },
+      ];
+      let talkDemoIndex = 0;
+
       // Toast notification system
       let toastTimeout = null;
       function showToast(message, type = 'default') {
@@ -365,6 +422,7 @@
       bindNewDeckButtons();
       bindResumeButton();
       bindDemoButton();
+      bindTalkDemo();
       bindUploadInput();
       bindPasteModal();
       bindAboutModal();
@@ -430,6 +488,129 @@
         demoButton?.addEventListener('click', () => {
           window.location.href = 'deck.html';
         });
+      }
+
+      function bindTalkDemo() {
+        const root = document.getElementById('talk-demo');
+        const stage = document.getElementById('talk-demo-stage');
+        const prev = document.getElementById('talk-demo-prev');
+        const next = document.getElementById('talk-demo-next');
+        const useBtn = document.getElementById('talk-demo-use');
+        if (!root || !stage || !prev || !next) return;
+        const totalEl = root.querySelector('[data-talk-total]');
+        const indexEl = root.querySelector('[data-talk-index]');
+        if (totalEl) totalEl.textContent = String(TALK_DEMO_BEATS.length);
+
+        const render = () => {
+          const beat = TALK_DEMO_BEATS[talkDemoIndex] || TALK_DEMO_BEATS[0];
+          stage.innerHTML = '';
+          stage.dataset.kind = beat.kind || 'standard';
+          const eyebrow = document.createElement('p');
+          eyebrow.className = 'talk-demo__beat-eyebrow';
+          eyebrow.textContent = beat.eyebrow || '';
+          stage.appendChild(eyebrow);
+          if (beat.kind === 'quote') {
+            const quote = document.createElement('blockquote');
+            quote.className = 'talk-demo__quote';
+            quote.textContent = `“${beat.quote}”`;
+            stage.appendChild(quote);
+            const attribution = document.createElement('p');
+            attribution.className = 'talk-demo__attribution';
+            attribution.textContent = `— ${beat.attribution}`;
+            stage.appendChild(attribution);
+          } else {
+            const title = document.createElement('h2');
+            title.className = 'talk-demo__title';
+            title.textContent = beat.title || '';
+            stage.appendChild(title);
+          }
+          if (beat.body) {
+            const body = document.createElement('p');
+            body.className = 'talk-demo__body';
+            body.textContent = beat.body;
+            stage.appendChild(body);
+          }
+          if (beat.media) {
+            const img = document.createElement('img');
+            img.className = 'talk-demo__media';
+            img.src = beat.media;
+            img.alt = beat.alt || '';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            stage.appendChild(img);
+          }
+          if (indexEl) indexEl.textContent = String(talkDemoIndex + 1);
+          prev.disabled = talkDemoIndex <= 0;
+          next.disabled = talkDemoIndex >= TALK_DEMO_BEATS.length - 1;
+        };
+
+        const step = (delta) => {
+          const nextIndex = Math.max(0, Math.min(TALK_DEMO_BEATS.length - 1, talkDemoIndex + delta));
+          if (nextIndex === talkDemoIndex) return;
+          talkDemoIndex = nextIndex;
+          render();
+        };
+
+        prev.addEventListener('click', () => step(-1));
+        next.addEventListener('click', () => step(1));
+        stage.addEventListener('click', () => {
+          if (talkDemoIndex < TALK_DEMO_BEATS.length - 1) step(1);
+        });
+        root.addEventListener('keydown', (event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            step(-1);
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            step(1);
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            talkDemoIndex = 0;
+            render();
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            talkDemoIndex = TALK_DEMO_BEATS.length - 1;
+            render();
+          }
+        });
+        useBtn?.addEventListener('click', () => useTalkStructure(useBtn));
+        render();
+      }
+
+      async function useTalkStructure(button) {
+        const source = button?.dataset?.useStructure || 'templates/the-weird-one.json';
+        try {
+          const response = await fetch(source, { cache: 'no-store' });
+          if (!response.ok) throw new Error(`Template fetch failed (${response.status})`);
+          const parsedDeck = parsePortableDeck(await response.text());
+          const slides = parsedDeck.slides;
+          await hydrateSlidesLocalAssets(slides);
+          const deckId = generateDeckId();
+          const updatedAt = Date.now();
+          const payload = {
+            version: 1,
+            rev: 1,
+            updatedAt,
+            source: `template:${source}`,
+            slides,
+            meta: {
+              name: 'My argument',
+              customName: true,
+              updatedAt,
+              deckId,
+              ...(parsedDeck.autolinks !== undefined ? { autolinks: parsedDeck.autolinks } : {}),
+            },
+          };
+          if (parsedDeck.theme) payload.theme = parsedDeck.theme;
+          const key = buildDeckKey(deckId);
+          const serialized = serializeDeckPayloadForStorage(payload);
+          localStorage.setItem(key, serialized);
+          if (localStorage.getItem(key) !== serialized) throw new Error('Save verification failed');
+          window.location.href = `deck.html#deck=${encodeURIComponent(deckId)}&open=edit`;
+        } catch (error) {
+          console.warn('Could not open talk structure:', error);
+          showToast('Could not open that structure — try again', 'error');
+        }
       }
 
       function bindUploadInput() {

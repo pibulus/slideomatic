@@ -6,10 +6,10 @@
  *   - Preview (`isPreview: true`): front-only holo specimen. ZERO QR, ZERO flip.
  *   - Unlocked (`isPreview: false`): two-faced 3D flippable card.
  *     - Front: Arcade craft (EMV gold chip, security hatch, foil seal, big avatar),
- *       plain 4-word passkey right on front, minted term/status micro-stamp,
+ *       masked four-word chip on front, minted term/status micro-stamp,
  *       and bottom-right `QR ↻` flip pill.
  *     - Back: Dark charcoal ink plate with metallic magnetic stripe, barcode
- *       texture, scannable pairing QR, 4-word passkey, and shared bottom row
+ *       texture, scannable pairing QR, masked four words, and shared bottom row
  *       with earned-only Visa Stamps + `Front ↻`.
  *   - Zero `SS-`/`TT-`/`ZL-`/`DS-` codes anywhere in the UI.
  *   - Zero legacy `revealed`, `showQr`, or `face` props.
@@ -91,7 +91,7 @@ function buildMintedMeta({ isPreview, termLabel, statusLabel }) {
 		.map((v) => String(v ?? "").trim())
 		.filter(Boolean);
 	if (parts.length > 0) return parts.join(" · ");
-	return isPreview ? "SPECIMEN · TAP TO SHUFFLE" : "4-WORD PASSKEY";
+	return isPreview ? "Sample card · Shuffle look" : "Four words · tap to copy";
 }
 
 /**
@@ -132,13 +132,14 @@ export function renderMembershipCard({
 	squishing = false,
 	reducedMotion = false,
 }) {
-	const name = identity?.name || "Passport Pending";
+	const name = identity?.name || (isPreview ? "Sample Passport" : "Passport Pending");
 	const phrase = String(identity?.phrase || "").trim();
 	const initials = identity?.initials || "SS";
 	const isPlaceholder = Boolean(identity?.isFallback) && !isPreview;
-	const kicker = isPreview ? "Passport Preview" : `${appName} Passport`;
+	const kicker = isPreview ? "SoftStack Passport" : `${appName} Passport`;
 	const metaText = buildMintedMeta({ isPreview, termLabel, statusLabel });
-	const displayPhrase = phrase || "—";
+	// Never print the private four words on collectible faces; tap still copies.
+	const displayPhrase = isPreview ? "—" : (phrase ? "Four words hidden" : "—");
 	const isFlipped = !isPreview && Boolean(flipped);
 
 	const cardAria = isPlaceholder
@@ -161,7 +162,7 @@ export function renderMembershipCard({
 				<span class="passport-meta-row"><span class="passport-meta" data-slot="meta">${escapeHtml(metaText)}</span></span>
 				<span class="passport-member-id" data-slot="phrase">${escapeHtml(displayPhrase)}</span>
 			</div>`
-		: `<button type="button" class="passport-id-chip" data-passport-copy title="Tap to copy 4-word passkey" aria-label="Copy 4-word passkey">
+		: `<button type="button" class="passport-id-chip" data-passport-copy title="Tap to copy your four words" aria-label="Copy your four words">
 				<span class="passport-meta-row"><span class="passport-meta" data-slot="meta">${escapeHtml(metaText)}</span>${copiedBadge}</span>
 				<span class="passport-member-id" data-slot="phrase">${escapeHtml(displayPhrase)}</span>
 			</button>`;
@@ -186,7 +187,7 @@ export function renderMembershipCard({
 	const frontHiddenAttrs = isFlipped ? ` aria-hidden="true" inert` : "";
 	const styleAttr = escapeHtml(cardStyleFor(skin));
 
-	const front = `<div class="${classes}" style="${styleAttr}" role="group" aria-label="${cardAria}"${frontHiddenAttrs} data-passport-card data-card-app="${escapeHtml(appName)}" data-passport-name="${escapeHtml(name)}" data-passport-phrase="${escapeHtml(phrase)}" data-palette="${escapeHtml(skin.palette.name)}" data-holo="${escapeHtml(skin.choices.holo)}" data-frame="${escapeHtml(skin.choices.frame)}" data-texture="${escapeHtml(skin.choices.texture)}" data-type="${escapeHtml(skin.choices.type)}" data-avatar="${escapeHtml(skin.avatarStyle)}">
+	const front = `<div class="${classes}" style="${styleAttr}" role="group" aria-label="${cardAria}"${frontHiddenAttrs} data-passport-card data-card-app="${escapeHtml(appName)}" data-passport-name="${escapeHtml(name)}" data-palette="${escapeHtml(skin.palette.name)}" data-holo="${escapeHtml(skin.choices.holo)}" data-frame="${escapeHtml(skin.choices.frame)}" data-texture="${escapeHtml(skin.choices.texture)}" data-type="${escapeHtml(skin.choices.type)}" data-avatar="${escapeHtml(skin.avatarStyle)}">
 		<div class="passport-substrate" aria-hidden="true"></div>
 		<div class="passport-glow" aria-hidden="true"></div>
 		<div class="holofoil" aria-hidden="true"></div>
@@ -238,13 +239,13 @@ export function renderMembershipCard({
 		? ` aria-hidden="false"`
 		: ` aria-hidden="true" inert`;
 
-	const back = `<div class="passport-card-back" role="group" aria-label="${escapeHtml(appName)} passport back with pairing QR and passkey"${backHiddenAttrs} data-passport-card-back>
+	const back = `<div class="passport-card-back" role="group" aria-label="${escapeHtml(appName)} passport back with pairing QR and four words"${backHiddenAttrs} data-passport-card-back>
 		<span class="passport-back-stripe" aria-hidden="true"></span>
 		<div class="passport-back-copy">
 			<span class="passport-back-eyebrow">${escapeHtml(appName)} Passport</span>
 			<span class="passport-back-name">${escapeHtml(name)}</span>
 			<span class="passport-back-rule" aria-hidden="true"></span>
-			<button type="button" class="passport-back-phrase" data-passport-copy title="Tap to copy 4-word passkey" aria-label="Copy 4-word passkey">
+			<button type="button" class="passport-back-phrase" data-passport-copy title="Tap to copy your four words" aria-label="Copy your four words">
 				<span data-slot="back-phrase">${escapeHtml(displayPhrase)}</span>
 				<span class="passport-back-copied" aria-live="polite">Copied</span>
 			</button>

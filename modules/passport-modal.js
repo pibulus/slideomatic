@@ -2,7 +2,7 @@
 // Slide-o-matic Passport Modal & Background Sync Controller
 // ═══════════════════════════════════════════════════════════════════════════
 // Canonical SoftStack Passport v2 modal:
-// - Zero-QR holo preview specimen when unlinked (paid-gate pattern + "I have a passkey")
+// - Zero-QR holo sample card when unlinked ("Use my four words")
 // - 3D-flippable card with live Cross-App Visa Stamp Book + encrypted Deck Vault sync
 
 import {
@@ -443,16 +443,16 @@ function ensureModalDom() {
       <div class="som-passport-modal__head">
         <h2 class="som-passport-modal__title" id="som-passport-title">Slide-o-matic Passport</h2>
         <ul class="som-passport-modal__perks" id="som-passport-perks">
-          <li>Encrypted Deck Vault sync across devices with one 4-word passkey</li>
+          <li>Sync saved decks</li>
         </ul>
       </div>
       <div class="som-passport-modal__stage" id="som-passport-stage"></div>
 
       <div class="som-passport-modal__panel" id="som-passport-unlinked">
-        <p class="som-pass-soon">Deck Vault sync only</p>
-        <p class="som-pass-price">A 4-word passkey links encrypted deck sync in this browser. Paid Passport perks and checkout are not available here yet.</p>
+        <p class="som-pass-soon">Sync saved decks</p>
+        <p class="som-pass-price">Use your four words to link encrypted deck sync in this browser. Paid Passport perks and checkout are not available here yet.</p>
         <button type="button" class="som-pass-link-btn som-pass-redeem-btn" id="som-passport-link-toggle">
-          I have a passkey
+          Use my four words
         </button>
         <form class="som-passport-modal__drawer" id="som-passport-link-form" hidden>
           <input
@@ -463,7 +463,7 @@ function ensureModalDom() {
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
-            aria-label="4-word Passport passkey"
+            aria-label="Your four-word Passport phrase"
           />
           <div class="som-pass-preview" id="som-passport-link-preview" hidden></div>
           <button type="submit" class="som-pass-btn som-pass-btn--primary">Link Passport</button>
@@ -480,7 +480,7 @@ function ensureModalDom() {
         </div>
         <form class="som-passport-modal__drawer" id="som-passport-unify-form" hidden>
           <p class="som-pass-unify-copy">
-            Move saved decks onto a 4-word Passport from another SoftStack app. Local and vault decks merge safely.
+            Use four words from another SoftStack app to carry these saved decks across. Local and vault decks merge safely.
           </p>
           <input
             type="text"
@@ -490,7 +490,7 @@ function ensureModalDom() {
             autocomplete="off"
             autocapitalize="none"
             spellcheck="false"
-            aria-label="Target 4-word Passport passkey"
+            aria-label="Target four-word Passport phrase"
           />
           <div class="som-pass-preview" id="som-passport-unify-preview" hidden></div>
           <button type="submit" class="som-pass-btn som-pass-btn--primary" id="som-passport-unify-submit">Unify onto this key</button>
@@ -551,7 +551,7 @@ function ensureModalDom() {
     const raw = extractPasskeyCandidate(normalizePasskeySubmit(phraseInput?.value || ''));
     if (/^SS[- ]/i.test(raw)) {
       if (linkFeedback) {
-        linkFeedback.textContent = 'Enter the 4-word passkey (tap Reveal on the other card), not the SS- number.';
+        linkFeedback.textContent = 'Enter your four words (tap Reveal on the other card), not the SS- number.';
       }
       phraseInput?.focus();
       return;
@@ -620,7 +620,7 @@ function ensureModalDom() {
     const raw = extractPasskeyCandidate(normalizePasskeySubmit(unifyInput?.value || ''));
     if (/^SS[- ]/i.test(raw)) {
       if (unifyFeedback) {
-        unifyFeedback.textContent = 'Enter the 4-word passkey (tap Reveal on the other card), not the SS- number.';
+        unifyFeedback.textContent = 'Enter your four words (tap Reveal on the other card), not the SS- number.';
       }
       unifyInput?.focus();
       return;
@@ -662,7 +662,7 @@ function ensureModalDom() {
         }
       }
       if (syncGen !== gen) return;
-      // 2. Switch to target passkey and push union-merged decks to the target vault.
+      // 2. Switch to target four words and push union-merged decks to the target vault.
       clearLegacyTombstones();
       saveStoredPhrase(parsed.phrase);
       cachedQrPhrase = '';
@@ -702,8 +702,8 @@ function ensureModalDom() {
       if (unifyFeedback) {
         unifyFeedback.textContent =
           err instanceof Error
-            ? `${err.message} Kept your current passkey intact.`
-            : 'Could not reach the vault — kept your current passkey intact.';
+            ? `${err.message} Kept your current four words intact.`
+            : 'Could not reach the vault — kept your current four words intact.';
       }
     } finally {
       isSyncing = false;

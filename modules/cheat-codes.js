@@ -4,6 +4,10 @@ import {
   getVoiceAssistantContext,
   startSpeechCapture,
   transcribeSpeechToText,
+  transcribeSpeechForHandoff,
+  suggestDeckTitles,
+  getRetainedVoiceTake,
+  downloadRetainedVoiceTake,
 } from './voice-modes.js';
 import { generateAIImage } from './image-ai.js';
 import { collectImagePaths } from './image-utils.js';
@@ -13,6 +17,15 @@ import { showHudStatus, hideHudStatus, hideToastById } from './hud.js';
 
 const CHEAT_CODES = ['kazam', '666', '696969'];
 const MAX_BUFFER = Math.max(...CHEAT_CODES.map((code) => code.length));
+const VOICE_HANDOFF_SAMPLE = {
+  sentence:
+    'so basically every suburb has that one terrible band that makes everyone feel like they can do it too, and then they get good and move away',
+  titles: [
+    'Every Suburb Deserves a Terrible Band',
+    'The Garage Is Civic Infrastructure',
+    'Good Bands Move Away',
+  ],
+};
 
 let buffer = '';
 let initialized = false;
@@ -30,6 +43,14 @@ let previousFocus = null;
 let dictationSession = null;
 let isGenerating = false;
 let activeImageBatchId = 0;
+let selectedVoiceTitle = '';
+let voiceHandoffExample = false;
+let skipNextPromptHandoff = false;
+let voiceHandoffEl = null;
+let voiceHandoffTitlesEl = null;
+let voiceHandoffSaidLabel = null;
+let voiceHandoffNote = null;
+let voiceDownloadBtn = null;
 
 export function initCheatConsole() {
   if (initialized) return;
@@ -45,6 +66,11 @@ export function initCheatConsole() {
   footerEl = root.querySelector('#cheat-console-footer');
   optionsWrap = root.querySelector('#cheat-console-options');
   replaceBlankCheckbox = /** @type {HTMLInputElement|null} */ (root.querySelector('#cheat-replace-blank'));
+  voiceHandoffEl = root.querySelector('#cheat-voice-handoff');
+  voiceHandoffTitlesEl = root.querySelector('#cheat-voice-titles');
+  voiceHandoffSaidLabel = root.querySelector('#cheat-voice-said-label');
+  voiceHandoffNote = root.querySelector('#cheat-voice-note');
+  voiceDownloadBtn = root.querySelector('#cheat-voice-download');
   const closeButtons = root.querySelectorAll('[data-cheat-close]');
 
   if (!promptInput || !slideBtn || !deckBtn || !dictateBtn || closeButtons.length === 0) return;
@@ -55,8 +81,92 @@ export function initCheatConsole() {
   slideBtn.addEventListener('click', () => handleCheatAction('slide'));
   deckBtn.addEventListener('click', () => handleCheatAction('deck'));
   dictateBtn.addEventListener('click', handleDictationToggle);
+  promptInput.addEventListener('input', () => {
+    if (skipNextPromptHandoff) return;
+    if (!root.classList.contains('is-voice')) return;
+    const text = promptInput.value.trim();
+    if (text) {
+      renderVoiceHandoffFromText(text);
+    } else {
+      voiceHandoffExample = false;
+      renderVoiceHandoffTitles([]);
+      if (voiceHandoffNote) {
+        voiceHandoffNote.textContent =
+          'Speak or type a sentence — three title options appear here. The take stays available to rescue your funny line.';
+      }
+    }
+  });
+  voiceDownloadBtn?.addEventListener('click', () => {
+    const take = getRetainedVoiceTake();
+    if (take) downloadRetainedVoiceTake(take);
+  });
 
   initialized = true;
+}
+
+function renderVoiceHandoffTitles(titles) {
+  if (!voiceHandoffTitlesEl) return;
+  voiceHandoffTitlesEl.innerHTML = '';
+  const cleanTitles = Array.isArray(titles) ? titles.filter((title) => typeof title === 'string' && title.trim()).slice(0, 3) : [];
+  cleanTitles.forEach((title) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'voice-handoff__title-btn';
+    button.textContent = title;
+    button.dataset.title = title;
+    button.setAttribute('role', 'listitem');
+    button.setAttribute('aria-pressed', String(title === selectedVoiceTitle));
+    if (title === selectedVoiceTitle) button.classList.add('is-selected');
+    button.addEventListener('click', () => selectVoiceTitle(title));
+    voiceHandoffTitlesEl.appendChild(button);
+  });
+}
+
+function selectVoiceTitle(title) {
+  selectedVoiceTitle = title === selectedVoiceTitle ? '' : title;
+  if (voiceHandoffTitlesEl) {
+    voiceHandoffTitlesEl.querySelectorAll('.voice-handoff__title-btn').forEach((button) => {
+      const selected = button.dataset.title === selectedVoiceTitle;
+      button.classList.toggle('is-selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+  }
+  if (selectedVoiceTitle) {
+    setStatus(`Title selected: ${selectedVoiceTitle}`, 'info');
+  }
+}
+
+function renderVoiceHandoffSample() {
+  voiceHandoffExample = true;
+  if (voiceHandoffSaidLabel) voiceHandoffSaidLabel.textContent = 'What you said · example';
+  renderVoiceHandoffTitles(VOICE_HANDOFF_SAMPLE.titles);
+  if (voiceHandoffNote) {
+    voiceHandoffNote.textContent =
+      'Tap the mic to replace this scruffy example with your own sentence. The take stays downloadable so you can rescue your funny line.';
+  }
+  if (voiceDownloadBtn) voiceDownloadBtn.hidden = true;
+}
+
+function renderVoiceHandoffFromText(text) {
+  voiceHandoffExample = false;
+  if (voiceHandoffSaidLabel) voiceHandoffSaidLabel.textContent = 'What you said';
+  renderVoiceHandoffTitles(suggestDeckTitles(text));
+  if (voiceHandoffNote) {
+    voiceHandoffNote.textContent =
+      'Tap a title to draft the deck under that name. The take stays available to rescue your funny line.';
+  }
+  if (voiceDownloadBtn) voiceDownloadBtn.hidden = !getRetainedVoiceTake();
+}
+
+function renderVoiceHandoffResult(result) {
+  voiceHandoffExample = false;
+  if (voiceHandoffSaidLabel) voiceHandoffSaidLabel.textContent = 'What you said';
+  renderVoiceHandoffTitles(result?.titles || []);
+  if (voiceHandoffNote) {
+    voiceHandoffNote.textContent =
+      'Tap a title to draft the deck under that name. The raw take stays downloadable to rescue your funny line.';
+  }
+  if (voiceDownloadBtn) voiceDownloadBtn.hidden = !getRetainedVoiceTake();
 }
 
 function handleGlobalKey(event) {
@@ -138,8 +248,10 @@ function showConsole({ secretCode = null, voiceFirst = false } = {}) {
   previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   root.removeAttribute('inert');
   root.classList.add('is-open');
+  root.classList.toggle('is-voice', Boolean(voiceFirst));
   root.setAttribute('aria-hidden', 'false');
   document.body.classList.add('cheat-console-open');
+  selectedVoiceTitle = '';
 
   const titleEl = root.querySelector('#cheat-console-title');
   if (unlockedLabel) {
@@ -158,11 +270,23 @@ function showConsole({ secretCode = null, voiceFirst = false } = {}) {
   if (optionsWrap) {
     optionsWrap.hidden = !isUntouchedBlankDeck();
   }
+  if (voiceHandoffEl) voiceHandoffEl.hidden = !voiceFirst;
+  if (voiceHandoffSaidLabel) voiceHandoffSaidLabel.hidden = !voiceFirst;
+  if (voiceDownloadBtn) voiceDownloadBtn.hidden = !voiceFirst || !getRetainedVoiceTake();
+  if (voiceFirst) {
+    if (!promptInput.value.trim()) {
+      promptInput.value = VOICE_HANDOFF_SAMPLE.sentence;
+    }
+    renderVoiceHandoffSample();
+    if (promptInput.value.trim() && promptInput.value.trim() !== VOICE_HANDOFF_SAMPLE.sentence) {
+      renderVoiceHandoffFromText(promptInput.value);
+    }
+  }
   setStatus(
     secretCode
       ? `Magic word "${secretCode.toUpperCase()}" unlocked. Describe an idea below.`
       : voiceFirst
-        ? 'Tap the mic button to talk out an idea, or type a sentence below.'
+        ? 'Tap the mic to replace the example with your own scrappy sentence — or edit the words and pick a title.'
         : '',
     'info'
   );
@@ -218,10 +342,18 @@ async function handleDictationToggle() {
         try {
           setDictationButtonState('processing');
           setStatus('Cleaning transcript…', 'info');
-          const transcript = await transcribeSpeechToText(audioBlob);
-          insertPromptText(transcript);
-          setStatus('Transcript added.', 'success');
+          if (root.classList.contains('is-voice')) {
+            const handoff = await transcribeSpeechForHandoff(audioBlob);
+            insertPromptText(handoff.transcript, { replace: true, skipHandoff: true });
+            renderVoiceHandoffResult(handoff);
+            setStatus('Transcript ready — pick a title or edit the words.', 'success');
+          } else {
+            const transcript = await transcribeSpeechToText(audioBlob);
+            insertPromptText(transcript);
+            setStatus('Transcript added.', 'success');
+          }
         } catch (error) {
+          if (voiceDownloadBtn && getRetainedVoiceTake()) voiceDownloadBtn.hidden = false;
           setStatus(error?.message || 'That take got lost — record it again', 'error');
         } finally {
           dictationSession = null;
@@ -273,14 +405,16 @@ function setDictationButtonState(state) {
   );
 }
 
-function insertPromptText(text) {
+function insertPromptText(text, { replace = false, skipHandoff = false } = {}) {
   if (!promptInput) return;
   const clean = (text || '').trim();
   if (!clean) return;
 
   const current = promptInput.value.trim();
-  promptInput.value = current ? `${current}\n${clean}` : clean;
+  promptInput.value = replace || !current ? clean : `${current}\n${clean}`;
+  if (skipHandoff) skipNextPromptHandoff = true;
   promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+  skipNextPromptHandoff = false;
 }
 
 async function handleCheatAction(mode) {
@@ -313,6 +447,7 @@ async function handleCheatAction(mode) {
         insert: true,
         slideCount: 8,
         replaceBlank,
+        title: selectedVoiceTitle || '',
       });
       promptInput.value = '';
       hideConsole();

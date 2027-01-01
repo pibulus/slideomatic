@@ -352,6 +352,166 @@ export async function transcribeSpeechToText(audioBlob, options = {}) {
   return cleanupTranscript(text);
 }
 
+const HANDOFF_TITLE_STOP_WORDS = new Set([
+  'about', 'after', 'again', 'also', 'and', 'because', 'been', 'before', 'being',
+  'between', 'both', 'but', 'can', 'could', 'does', 'doing', 'done', 'down',
+  'each', 'every', 'feel', 'feels', 'from', 'just', 'like', 'literally',
+  'makes', 'make', 'more', 'most', 'much', 'only', 'other', 'over', 'really',
+  'right', 'should', 'some', 'such', 'than', 'that', 'their', 'them', 'then',
+  'there', 'these', 'they', 'thing', 'things', 'this', 'those', 'through',
+  'very', 'want', 'well', 'were', 'what', 'when', 'where', 'which', 'while',
+  'with', 'would', 'your', 'you', 'basically', 'actually', 'maybe', 'stuff',
+]);
+
+function titleCasePhrase(phrase) {
+  const smallWords = new Set(['a', 'an', 'the', 'and', 'but', 'or', 'of', 'to', 'in', 'on', 'for', 'with', 'at', 'by', 'from']);
+  return String(phrase || '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, index) => {
+      const lower = word.toLowerCase();
+      if (index > 0 && smallWords.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+export function suggestDeckTitles(rawText) {
+  const text = cleanupTranscript(String(rawText || ''));
+  if (!text) return [];
+  const clauses = text
+    .replace(/[“”"']/g, '')
+    .split(/(?:[.!?;]+|\s*,\s*|\s+(?:and then|and|but|because|so)\s+)/i)
+    .map((part) => part.split(/\s+/).filter(Boolean))
+    .map((words) => {
+      while (
+        words.length > 1 &&
+        /^(so|like|um+|uh+|basically|literally|right|okay|ok|well|and|but|yeah|i mean)$/i.test(words[0])
+      ) {
+        words.shift();
+      }
+      return words;
+    })
+    .filter((words) => words.length >= 2);
+  const toTitle = (words, max = 7) =>
+    titleCasePhrase(words.slice(0, max).join(' ').replace(/[.,;:]+$/g, ''));
+
+  const candidates = [];
+  if (clauses.length > 0) candidates.push(toTitle(clauses[0]));
+  if (clauses.length > 1) candidates.push(toTitle(clauses[clauses.length - 1]));
+  if (clauses.length > 2) candidates.push(toTitle(clauses[Math.floor(clauses.length / 2)]));
+
+  const significant = Array.from(
+    new Set(
+      text
+        .split(/\s+/)
+        .map((word) => word.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ''))
+        .filter((word) => word.length > 3 && !HANDOFF_TITLE_STOP_WORDS.has(word.toLowerCase()))
+        .map((word) => word.toLowerCase()),
+    ),
+  );
+  if (candidates.length < 3 && significant.length >= 2) {
+    candidates.push(titleCasePhrase(significant.slice(-2).join(' ')));
+  }
+  if (candidates.length < 3 && clauses.length === 0) {
+    candidates.push(`Notes on ${titleCasePhrase(text.split(/\s+/).slice(0, 3).join(' '))}`);
+  }
+  const fallbacks = ['One Rough Idea', 'The Next Beat', 'Make It Yours'];
+  const out = [];
+  for (const candidate of [...candidates, ...fallbacks]) {
+    const clean = String(candidate || '').trim();
+    if (!clean) continue;
+    if (!out.includes(clean)) out.push(clean);
+    if (out.length === 3) break;
+  }
+  return out.slice(0, 3);
+}
+
+function parseVoiceHandoffPayload(text) {
+  let parsed = null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const candidate = fenced ? fenced[1] : text;
+  const objMatch = candidate.match(/\{[\s\S]*\}/);
+  if (objMatch) {
+    try {
+      parsed = JSON.parse(objMatch[0]);
+    } catch {
+      parsed = null;
+    }
+  }
+  const transcript =
+    typeof parsed?.transcript === 'string' && parsed.transcript.trim()
+      ? cleanupTranscript(parsed.transcript)
+      : cleanupTranscript(text);
+  const localTitles = suggestDeckTitles(transcript);
+  const titles = [];
+  if (Array.isArray(parsed?.titles)) {
+    for (const rawTitle of parsed.titles) {
+      if (typeof rawTitle !== 'string') continue;
+      const clean = rawTitle.replace(/^["'“”\s]+|["'“”\s]+$/g, '').replace(/[.]+$/g, '').trim();
+      if (clean && !titles.includes(clean)) titles.push(clean);
+      if (titles.length === 3) break;
+    }
+  }
+  for (const fallback of localTitles) {
+    if (titles.length >= 3) break;
+    if (!titles.includes(fallback)) titles.push(fallback);
+  }
+  return { transcript, titles: titles.slice(0, 3) };
+}
+
+export async function transcribeSpeechForHandoff(audioBlob, options = {}) {
+  const context = getVoiceContext();
+  ensureApiKeyOrThrow(context);
+  retainVoiceTake(audioBlob);
+  assertVoiceTakeFits(audioBlob);
+  const base64Audio = await blobToBase64(audioBlob);
+  const audioData = base64Audio.split(',')[1];
+  const prompt = `Transcribe the recording and turn it into three deck title options.
+Return STRICT JSON only, no markdown:
+{"transcript":"...","titles":["...","...","..."]}
+
+Rules:
+- transcript: the speaker's spoken sentence cleaned of filler and stumbles, but keep their own jokes, slang and funny phrasing intact. Do not polish it into marketing copy.
+- titles: exactly three short deck titles (2-7 words each), concrete and distinct: one plain claim, one turning point or contrast, and one memorable phrase.
+- Stay faithful to what they actually said.`;
+  const response = await callGemini(
+    GEMINI_TRANSCRIPTION_MODEL,
+    {
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            {
+              inlineData: {
+                mimeType: audioBlob.type || 'audio/webm',
+                data: audioData,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 512,
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    },
+    { signal: AbortSignal.timeout(options.timeout || 30_000) }
+  );
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.error?.message || `Gemini could not hear that one (${response.status}). Try again`);
+  }
+  const data = await response.json();
+  const parts = data.candidates?.[0]?.content?.parts;
+  const text = parts?.map((part) => part.text).filter(Boolean).join('\n').trim();
+  if (!text) {
+    throw new Error('No transcript returned');
+  }
+  return parseVoiceHandoffPayload(text);
+}
+
 export function initVoiceButtons(partialContext = {}) {
   setVoiceContext(partialContext);
 
@@ -681,7 +841,10 @@ export async function generateSlideFromPrompt(promptText, { insert = false } = {
   }
 }
 
-export async function generateDeckFromPrompt(promptText, { insert = false, slideCount = 5, replaceBlank = false } = {}) {
+export async function generateDeckFromPrompt(
+  promptText,
+  { insert = false, slideCount = 5, replaceBlank = false, title = '' } = {}
+) {
   const context = getVoiceContext();
   const request = (promptText || '').trim();
   if (!request) {
@@ -702,6 +865,17 @@ export async function generateDeckFromPrompt(promptText, { insert = false, slide
     const slidesArray = extractSlidesArray(payload).map((slide) => normalizeGeneratedSlide(slide));
     if (!slidesArray.length) {
       throw new Error('No slides returned');
+    }
+
+    const chosenTitle = typeof title === 'string' ? title.trim() : '';
+    if (chosenTitle && slidesArray[0] && typeof slidesArray[0] === 'object') {
+      if ('title' in slidesArray[0] || slidesArray[0].type === 'title') {
+        slidesArray[0].title = chosenTitle;
+      } else if ('headline' in slidesArray[0]) {
+        slidesArray[0].headline = chosenTitle;
+      } else {
+        slidesArray[0].title = chosenTitle;
+      }
     }
 
     context.validateSlides(slidesArray);
