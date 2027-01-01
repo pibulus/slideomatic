@@ -65,7 +65,7 @@ export function initShareModal() {
 
   exportJsonBtn?.addEventListener('click', () => {
     downloadDeck();
-    showShareStatus('JSON backup downloaded.', 'success', 2000);
+    showShareStatus('.sld deck downloaded.', 'success', 2000);
   });
 
   copyBtn?.addEventListener('click', async () => {
@@ -307,17 +307,17 @@ export function initShareModal() {
       const lockNote = result.passwordProtected ? ' · Passphrase locked' : '';
       const permNote = result.permanent ? ' · Permanent Passport link' : ' · Active 90 days';
       const imgWarn = failedImgs > 0
-        ? ` · ${failedImgs} image${failedImgs === 1 ? '' : 's'} omitted (export JSON for full copy)`
+        ? ` · ${failedImgs} image${failedImgs === 1 ? '' : 's'} omitted (export .sld for full copy)`
         : '';
       details.textContent = `Viewers get their own copy${bytes}${lockNote}${permNote}${imgWarn}`;
       return;
     }
     if (result.strippedCount > 0) {
       const plural = result.strippedCount === 1 ? 'image was' : 'images were';
-      details.textContent = `Offline URL link (${result.strippedCount} inline ${plural} omitted). Download JSON backup for a full copy with images.`;
+      details.textContent = `Offline URL link (${result.strippedCount} inline ${plural} omitted). Export a .sld file for a full copy with images.`;
       return;
     }
-    details.textContent = 'Offline URL link ready. Download JSON backup to keep a full archive.';
+    details.textContent = 'Offline URL link ready. Export a .sld file to keep a full archive.';
   }
 
   async function buildShareUrl() {
@@ -453,7 +453,7 @@ export function initShareModal() {
 
     // Keep fallback URL links under 12KB so proxies, chat apps, and CDN edges never reject them
     if (url.toString().length > 12_000) {
-      throw new Error('Deck is too large for an offline URL link — download a JSON backup instead.');
+      throw new Error('Deck is too large for an offline URL link — export a .sld file instead.');
     }
 
     return {

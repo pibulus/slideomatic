@@ -193,9 +193,9 @@
           </div>
 
           <div class="start-deck__utility">
-            <p class="start-deck__reassurance">Free · No sign-up · JSON &amp; PDF export</p>
+            <p class="start-deck__reassurance">Free · No sign-up · .sld &amp; PDF export</p>
           </div>
-          <input type="file" id="upload-input" aria-label="Import deck JSON file" accept=".sld,.som,.deck,.json,application/json" style="display: none;" />
+          <input type="file" id="upload-input" aria-label="Import .sld deck file" accept=".sld,.som,.deck,.json,application/json" style="display: none;" />
         </div>
       </section>
 
@@ -208,7 +208,7 @@
           </div>
           <div class="deck-shelf__actions">
             <button class="link-button" type="button" data-passport-open data-passport-badge>Passport sync</button>
-            <button class="link-button" type="button" data-new-mode="upload">Import JSON</button>
+            <button class="link-button" type="button" data-new-mode="upload">Import .sld</button>
             <button class="link-button" type="button" data-new-mode="paste">Paste JSON</button>
           </div>
         </header>
@@ -283,7 +283,7 @@
           <li>Stackable vertical frames: reveal steps, equations, or images inside any slide.</li>
           <li>Themes and layouts swap mid-deck without breaking alignment.</li>
           <li>Local-first saves: everything lives in the browser, not on a server.</li>
-          <li>JSON and PDF exports back up or share without lock-in.</li>
+          <li>.sld and PDF exports back up or share without lock-in.</li>
         </ul>
 
         <p class="about-modal__footer">
@@ -431,21 +431,16 @@
           return;
         }
 
-        const handleFileSelect = (event) => {
-          const input = event.target;
-          const file = input.files?.[0];
-          if (!file) {
-            return;
-          }
-
+        const importDeckFile = (file, resetInput = null) => {
+          if (!file) return;
           const reader = new FileReader();
           reader.onload = () => {
             let parsed;
             try {
               parsed = JSON.parse(reader.result);
             } catch (error) {
-              showToast('That file is not valid JSON. Try again.', 'error');
-              input.value = '';
+              showToast('That file is not a valid .sld deck. Try again.', 'error');
+              if (resetInput) resetInput.value = '';
               return;
             }
 
@@ -458,7 +453,7 @@
 
             if (!slides || slides.length === 0) {
               showToast('File must contain slides.', 'error');
-              input.value = '';
+              if (resetInput) resetInput.value = '';
               return;
             }
 
@@ -466,7 +461,7 @@
               validateSlides(slides);
             } catch (error) {
               showToast(`Deck failed validation: ${error.message}`, 'error');
-              input.value = '';
+              if (resetInput) resetInput.value = '';
               return;
             }
 
@@ -483,7 +478,7 @@
               source: `upload:${file.name}`,
               slides,
               meta: {
-                name: deriveDeckName(slides),
+                name: parsed?.meta?.name || deriveDeckName(slides),
                 updatedAt: Date.now(),
                 deckId: deckId
               }
@@ -500,26 +495,45 @@
               showToast(`Imported ${slides.length} slides`, 'success');
             } catch (error) {
               showToast('Unable to save. Storage may be full.', 'error');
-              input.value = '';
+              if (resetInput) resetInput.value = '';
               return;
             }
 
-            // Navigate to the new deck
-            // Try using hash instead of query params to work with URL rewriting servers
-            const targetUrl = `deck.html#deck=${encodeURIComponent(deckId)}&open=edit`;
-            input.value = '';
+            const targetUrl = `deck.html#deck=${encodeURIComponent(deckId)}`;
+            if (resetInput) resetInput.value = '';
             window.location.href = targetUrl;
           };
 
           reader.onerror = () => {
             showToast('Unable to read that file. Try again.', 'error');
-            input.value = '';
+            if (resetInput) resetInput.value = '';
           };
 
           reader.readAsText(file);
         };
 
-        uploadInput.addEventListener('change', handleFileSelect);
+        uploadInput.addEventListener('change', (event) => {
+          const input = event.target;
+          const file = input.files?.[0];
+          if (file) importDeckFile(file, input);
+        });
+
+        document.addEventListener('dragover', (event) => {
+          if (event.dataTransfer?.types?.includes('Files')) {
+            event.preventDefault();
+          }
+        });
+        document.addEventListener('drop', (event) => {
+          if (event.defaultPrevented) return;
+          const files = Array.from(event.dataTransfer?.files || []);
+          const deckFile = files.find(
+            (f) => /\.(sld|som|deck|json)$/i.test(f.name) || f.type === 'application/json'
+          );
+          if (deckFile) {
+            event.preventDefault();
+            importDeckFile(deckFile);
+          }
+        });
       }
 
       async function renderDeckShelf() {

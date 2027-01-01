@@ -133,7 +133,7 @@ export async function loadSlides() {
         await applyDeckAutoLinksHook(null);
         const result = materializeSharedDeck(data, { source: 'share:data' });
         showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
+          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export .sld to keep edits)',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -152,7 +152,7 @@ export async function loadSlides() {
           autolinks: autoLinksSpec,
         });
         showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
+          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export .sld to keep edits)',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);
@@ -160,7 +160,7 @@ export async function loadSlides() {
       }
     } catch (error) {
       console.error('Failed to load deck from data parameter', error);
-      throw new Error('This share link appears damaged or truncated. Ask the sender for a fresh link or JSON backup.');
+      throw new Error('This share link appears damaged or truncated. Ask the sender for a fresh link or .sld backup.');
     }
   }
 
@@ -250,7 +250,7 @@ async function attemptSharedDeckLoad(shareId) {
           autolinks: autoLinksSpec,
         });
         showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
+          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export .sld to keep edits)',
           result.persisted ? 'success' : 'warning'
         );
         setTimeout(hideHudStatusHook, 2000);

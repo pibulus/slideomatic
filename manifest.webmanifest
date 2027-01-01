@@ -1,7 +1,7 @@
 {
   "name": "Slide-o-Matic",
   "short_name": "Slideomatic",
-  "description": "A local-first slideshow builder with bold themes, instant sharing, and JSON/PDF exports.",
+  "description": "A local-first slideshow builder with bold themes, instant sharing, and .sld/PDF exports.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

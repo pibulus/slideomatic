@@ -451,6 +451,20 @@ export function moveSlide(fromIndex, toIndex) {
   return true;
 }
 
+export function normalizeDeckFilename(rawName, fallbackName = 'slides') {
+  const source = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : '';
+  if (source) {
+    const stripped = source.replace(/(?:\.(?:sld|som|deck|json))+$/i, '').trim();
+    const cleaned = stripped.replace(/[\\/:*?"<>|]+/g, '-').replace(/^-+|-+$/g, '');
+    return `${cleaned || fallbackName}.sld`;
+  }
+  const safeName = String(fallbackName || 'slides')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+  return `${safeName || 'slides'}.sld`;
+}
+
 export function downloadDeck(filename) {
   const currentTheme = getCurrentThemeHook();
   const deckName = deriveDeckNameHook(slides);
@@ -467,16 +481,13 @@ export function downloadDeck(filename) {
   };
 
   const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
+  // Use octet-stream so Safari/Chrome on macOS never auto-append ".json" onto ".sld"
+  const blob = new Blob([json], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
 
-  let finalFilename = filename;
-  if (!finalFilename) {
-    const safeName = deckName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    finalFilename = `${safeName || 'slides'}.json`;
-  }
+  const finalFilename = normalizeDeckFilename(filename, deckName);
 
   link.download = finalFilename;
   document.body.appendChild(link);
@@ -486,7 +497,7 @@ export function downloadDeck(filename) {
     link.remove();
     URL.revokeObjectURL(url);
   }
-  showHudStatusHook('Deck downloaded', 'success');
+  showHudStatusHook('Deck exported (.sld)', 'success');
   setTimeout(hideHudStatusHook, 1600);
 }
 

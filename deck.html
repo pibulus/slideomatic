@@ -69,7 +69,7 @@
   </head>
   <body>
     <a class="skip-link" href="#slides" style="position:absolute;left:-9999px;top:12px;z-index:9999;padding:10px 18px;background:#1A1522;color:#FFFEF7;border-radius:999px;font-weight:800;text-decoration:none" onfocus="this.style.left='16px'" onblur="this.style.left='-9999px'">Skip to slide</a>
-    <input type="file" id="deck-upload" aria-label="Import deck JSON file" accept=".sld,.som,.deck,.json,application/json" style="display: none;" />
+    <input type="file" id="deck-upload" aria-label="Import .sld deck file" accept=".sld,.som,.deck,.json,application/json" style="display: none;" />
     <!-- Toast Notification Container -->
     <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
     
@@ -151,7 +151,7 @@
             <div class="deck-panel__actions">
               <button type="button" class="deck-panel__btn deck-panel__btn--accent" id="share-deck-btn">Share</button>
               <button type="button" class="deck-panel__btn" id="deck-duplicate-btn">Duplicate</button>
-              <button type="button" class="deck-panel__btn" id="deck-download-btn">Export JSON</button>
+              <button type="button" class="deck-panel__btn" id="deck-download-btn">Export .sld</button>
               <button type="button" class="deck-panel__btn" id="deck-pdf-btn">Export PDF</button>
               <button type="button" class="deck-panel__btn" id="deck-upload-btn">Import</button>
               <button type="button" class="deck-panel__btn" id="help-btn">Shortcuts (?)</button>
@@ -419,7 +419,7 @@
                 </div>
                 <div class="share-modal__section share-modal__actions">
                   <button type="button" class="button button--primary" id="share-generate-btn">Apply &amp; refresh</button>
-                  <button type="button" class="button button--secondary" id="share-export-json-btn">Export JSON</button>
+                  <button type="button" class="button button--secondary" id="share-export-json-btn">Export .sld</button>
                 </div>
               </div>
             </details>

@@ -252,3 +252,13 @@
   [headers.values]
     Cache-Control = "no-store, max-age=0"
     X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/*.sld"
+  [headers.values]
+    Content-Type = "application/json; charset=utf-8"
+
+[[headers]]
+  for = "/decks/*.sld"
+  [headers.values]
+    Content-Type = "application/json; charset=utf-8"
