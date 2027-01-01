@@ -315,7 +315,11 @@ export function initShareModal(options = {}) {
     if (result.mode === 'server') {
       const bytes = result.bytes ? ` · ${formatShareBytes(result.bytes)}` : '';
       const lockNote = result.passwordProtected ? ' · Passphrase locked' : '';
-      const permNote = result.permanent ? ' · Permanent Passport link' : ' · Active 90 days';
+      const permNote = result.permanent
+        ? ' · Permanent Passport link'
+        : result.expiresAt
+          ? ` · Active until ${new Date(result.expiresAt).toLocaleDateString()}`
+          : ' · Active 90 days';
       const imgWarn = failedImgs > 0
         ? ` · ${failedImgs} image${failedImgs === 1 ? '' : 's'} omitted (export .sld for full copy)`
         : '';
@@ -452,6 +456,7 @@ export function initShareModal(options = {}) {
       strippedCount: 0,
       bytes: body.bytes || 0,
       permanent: Boolean(body.permanent),
+      expiresAt: Number(body.expiresAt) || null,
       passwordProtected: Boolean(body.passwordProtected),
       optimization: body.optimization || null,
     };

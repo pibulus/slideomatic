@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getStore as defaultGetStore } from '@netlify/blobs';
+import { walkSlideImages } from '../../modules/slide-frames.js';
 import {
   STORE_NAMES,
   LIMITS,
@@ -32,6 +33,10 @@ const MAX_SLIDES_PER_SHARE = 150;
 const MAX_RAW_SHARE_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_PASSWORD_FAILURES = 10;
 const PASSWORD_LOCKOUT_MS = 15 * 60 * 1000;
+const ASSET_LEASE_MS = 60 * 60 * 1000;
+const SLUG_ALLOCATION_ATTEMPTS = 5;
+const REFRESH_SLACK_MS = 5 * 60 * 1000;
+const LAST_VIEW_WRITE_INTERVAL_MS = 60 * 60 * 1000;
 const SHARE_CREATE_DAILY_LIMIT = Number(process.env.SHARE_DAILY_LIMIT_PER_IP) || 60;
 
 // In-memory rate-limit maps (augmented by spend-budgets store when available)
@@ -304,10 +309,37 @@ async function handlePost(event, deps = {}) {
     shareRecord.meta.passwordProtected = false;
   }
 
-  const { assetIds, createdAssetIds, stats } = await externalizeInlineAssets(slidesClone, event, {
-    ...deps,
-    permanent: hasPassportPrivilege,
-  });
+  const inventory = collectShareImageInventory(slidesClone);
+  if (inventory.uniqueCount > MAX_ASSETS_PER_SHARE) {
+    return {
+      statusCode: 400,
+      headers: respHeaders,
+      body: JSON.stringify({
+        error: `This deck has ${inventory.uniqueCount} unique images; sharing supports up to ${MAX_ASSETS_PER_SHARE}. Remove ${inventory.uniqueCount - MAX_ASSETS_PER_SHARE} to share.`,
+        imageLimitExceeded: true,
+        uniqueImages: inventory.uniqueCount,
+        maxImages: MAX_ASSETS_PER_SHARE,
+      }),
+    };
+  }
+
+  const publicationId = crypto.randomBytes(8).toString('hex');
+  const { assetIds, createdAssetIds, reusedAssetIds, stats } = await externalizeInlineAssets(
+    slidesClone,
+    event,
+    {
+      ...deps,
+      permanent: hasPassportPrivilege,
+      publicationId,
+    }
+  );
+  const assetStore = assetIds.length ? getStoreFn(STORE_NAMES.ASSETS) : null;
+  const indexStore = assetIds.length ? getStoreFn(STORE_NAMES.ASSET_HASHES) : null;
+  const rollback = async () => {
+    if (assetStore && createdAssetIds.length) {
+      await rollbackStagedAssets(assetStore, createdAssetIds, publicationId);
+    }
+  };
   if (assetIds.length) {
     shareRecord.assets = assetIds;
   }
@@ -316,16 +348,7 @@ async function handlePost(event, deps = {}) {
   const bytes = Buffer.byteLength(serialized, 'utf8');
 
   if (bytes > LIMITS.MAX_DECK_BYTES) {
-    if (Array.isArray(createdAssetIds) && createdAssetIds.length) {
-      try {
-        const assetStore = getStoreFn(STORE_NAMES.ASSETS);
-        if (typeof assetStore.delete === 'function') {
-          await Promise.all(createdAssetIds.map((aid) => assetStore.delete(aid)));
-        }
-      } catch (cleanupErr) {
-        console.warn('Failed to roll back assets after 413:', cleanupErr);
-      }
-    }
+    await rollback();
     return {
       statusCode: 413,
       headers: respHeaders,
@@ -333,28 +356,69 @@ async function handlePost(event, deps = {}) {
     };
   }
 
-  const shareId = customSlug || await createUniqueShareId(store);
   const now = Date.now();
+  const expiresAt = hasPassportPrivilege ? null : now + TTL.SHARE_MS;
   const setOptions = {
-    ...(customSlug ? { onlyIfNew: true } : {}),
+    onlyIfNew: true,
     metadata: {
       bytes,
       createdAt: now,
       permanent: hasPassportPrivilege,
       createdBy: passportClaims?.sub || null,
-      expiresAt: hasPassportPrivilege ? null : now + TTL.SHARE_MS,
+      expiresAt,
     },
   };
-  const setResult = await store.set(shareId, serialized, setOptions);
-  if (customSlug && setResult && setResult.modified === false) {
-    return {
-      statusCode: 409,
-      headers: respHeaders,
-      body: JSON.stringify({
-        error: 'That custom link is already taken',
-        slugTaken: true,
-      }),
-    };
+
+  let shareId = null;
+  try {
+    if (customSlug) {
+      const setResult = await store.set(customSlug, serialized, setOptions);
+      if (setResult && setResult.modified === false) {
+        await rollback();
+        return {
+          statusCode: 409,
+          headers: respHeaders,
+          body: JSON.stringify({
+            error: 'That custom link is already taken',
+            slugTaken: true,
+          }),
+        };
+      }
+      shareId = customSlug;
+    } else {
+      for (let attempt = 0; attempt < SLUG_ALLOCATION_ATTEMPTS; attempt += 1) {
+        const candidate = await createUniqueShareId(store);
+        const setResult = await store.set(candidate, serialized, setOptions);
+        if (!setResult || setResult.modified !== false) {
+          shareId = candidate;
+          break;
+        }
+      }
+      if (!shareId) {
+        await rollback();
+        return {
+          statusCode: 503,
+          headers: respHeaders,
+          body: JSON.stringify({ error: 'Could not allocate a unique share link — try again.' }),
+        };
+      }
+    }
+  } catch (error) {
+    await rollback();
+    throw error;
+  }
+
+  if (assetStore) {
+    try {
+      await finalizePublicationAssets(assetStore, indexStore, {
+        publicationId,
+        createdAssetIds,
+        reusedAssetIds,
+        permanent: hasPassportPrivilege,
+      });
+    } catch (finalizeError) {
+      console.warn('Share committed but asset finalization incomplete:', finalizeError);
+    }
   }
 
   return {
@@ -365,6 +429,7 @@ async function handlePost(event, deps = {}) {
       bytes,
       shareUrl: buildShareUrl(event, shareId),
       permanent: hasPassportPrivilege,
+      expiresAt,
       passwordProtected: Boolean(shareRecord.meta.passwordProtected),
       optimization: stats,
     }),
@@ -394,11 +459,28 @@ async function handleGet(event, deps = {}) {
     };
   }
 
+  const resultMetadata = result?.metadata || {};
+  const recordPermanent = resultMetadata.permanent === true || record?.meta?.permanent === true;
+  const recordExpiresAt =
+    Number(resultMetadata.expiresAt) ||
+    (Number(resultMetadata.createdAt) ? Number(resultMetadata.createdAt) + TTL.SHARE_MS : 0);
+  if (!recordPermanent && recordExpiresAt && recordExpiresAt <= Date.now()) {
+    return {
+      statusCode: 404,
+      headers: BASE_HEADERS,
+      body: JSON.stringify({ error: 'Share not found', expired: true }),
+    };
+  }
+
   const wantMetaOnly =
     event.queryStringParameters?.meta === '1' ||
     event.queryStringParameters?.meta === 'true';
+  const passwordProtected = Boolean(record?.meta?.passwordProtected && record.meta.passwordHash);
 
   if (wantMetaOnly) {
+    if (!passwordProtected) {
+      await refreshShareExpiry(store, id, record, resultMetadata, getStoreFn);
+    }
     return {
       statusCode: 200,
       headers: BASE_HEADERS,
@@ -406,7 +488,6 @@ async function handleGet(event, deps = {}) {
     };
   }
 
-  const passwordProtected = Boolean(record?.meta?.passwordProtected && record.meta.passwordHash);
   if (passwordProtected) {
     const clientIp = resolveClientIp(event);
     if (isPasswordRateLimited(id, clientIp)) {
@@ -447,7 +528,7 @@ async function handleGet(event, deps = {}) {
     clearPasswordFailures(id, clientIp);
   }
 
-  await refreshShareExpiry(store, id, record, result?.metadata, getStoreFn);
+  await refreshShareExpiry(store, id, record, resultMetadata, getStoreFn);
 
   const sanitized = {
     ...record,
@@ -469,27 +550,68 @@ async function handleGet(event, deps = {}) {
   };
 }
 
-// Keep actively-viewed shares (and their externalized images) alive: once the
-// remaining lifetime dips below half the TTL, push expiry back out. Guarded so
-// each view costs at most one blob rewrite per half-TTL, not one per view.
+// Rolling expiry: every view (full or metadata) refreshes the share and its
+// assets to 90 days from now (throttled only within a short slack window so
+// routine concurrent requests do not rewrite on every hit). Asset renewal
+// failures are flagged on the share metadata and retried on a later view.
 async function refreshShareExpiry(store, id, record, metadata = {}, getStoreFn = defaultGetStore) {
   try {
-    if (metadata?.permanent) return;
+    if (metadata?.permanent || record?.meta?.permanent) return;
     const now = Date.now();
-    const expiresAt = Number(metadata?.expiresAt) || 0;
-    if (expiresAt && expiresAt - now > TTL.SHARE_MS / 2) return;
+    const createdAt = Number(metadata?.createdAt) || now;
+    const expiresAt =
+      Number(metadata?.expiresAt) ||
+      (Number(metadata?.createdAt) ? Number(metadata.createdAt) + TTL.SHARE_MS : 0);
+    const needRecordRefresh =
+      !expiresAt || expiresAt - now <= TTL.SHARE_MS - REFRESH_SLACK_MS;
+    let nextMetadata = { ...metadata, createdAt };
+    let metadataChanged = false;
 
-    await store.set(id, JSON.stringify(record), {
-      metadata: {
-        ...metadata,
-        createdAt: Number(metadata?.createdAt) || now,
-        expiresAt: now + TTL.SHARE_MS,
-      },
-    });
+    if (needRecordRefresh) {
+      nextMetadata.expiresAt = now + TTL.SHARE_MS;
+      nextMetadata.lastViewedAt = now;
+      metadataChanged = true;
+    } else if (
+      !metadata?.lastViewedAt ||
+      now - Number(metadata.lastViewedAt) >= LAST_VIEW_WRITE_INTERVAL_MS
+    ) {
+      nextMetadata.lastViewedAt = now;
+      metadataChanged = true;
+    }
 
-    if (Array.isArray(record.assets) && record.assets.length) {
+    if (metadataChanged) {
+      await store.set(id, JSON.stringify(record), { metadata: nextMetadata });
+    }
+
+    const retryAssets = Boolean(metadata?.assetRenewalPending);
+    if (Array.isArray(record.assets) && record.assets.length && (needRecordRefresh || retryAssets || metadataChanged)) {
       const assetStore = getStoreFn(STORE_NAMES.ASSETS);
-      await Promise.all(record.assets.map((assetId) => extendAssetExpiry(assetStore, assetId)));
+      let failures = 0;
+      await Promise.all(
+        record.assets.map(async (assetId) => {
+          const ok = await extendAssetExpiry(assetStore, assetId);
+          if (!ok) failures += 1;
+        })
+      );
+      const wasPending = Boolean(metadata?.assetRenewalPending);
+      if (failures > 0 && !wasPending) {
+        await store.set(id, JSON.stringify(record), {
+          metadata: {
+            ...nextMetadata,
+            assetRenewalPending: true,
+            assetRenewalAttemptedAt: now,
+          },
+        });
+      } else if (failures === 0 && wasPending) {
+        const cleaned = { ...nextMetadata };
+        delete cleaned.assetRenewalPending;
+        delete cleaned.assetRenewalAttemptedAt;
+        await store.set(id, JSON.stringify(record), { metadata: cleaned });
+      } else if (failures > 0) {
+        await store.set(id, JSON.stringify(record), {
+          metadata: { ...nextMetadata, assetRenewalPending: true, assetRenewalAttemptedAt: now },
+        });
+      }
     }
   } catch (error) {
     // Expiry refresh is best-effort; never block loading the deck over it.
@@ -579,18 +701,38 @@ function extractHostedAssetId(src) {
 
 async function externalizeInlineAssets(slides, event, deps = {}) {
   if (!Array.isArray(slides) || slides.length === 0) {
-    return { assetIds: [], createdAssetIds: [], stats: null };
+    return { assetIds: [], createdAssetIds: [], reusedAssetIds: [], stats: null };
+  }
+
+  const imageRefs = gatherImageRefs(slides);
+  if (!imageRefs.length) {
+    return { assetIds: [], createdAssetIds: [], reusedAssetIds: [], stats: null };
+  }
+
+  const actionableRefs = imageRefs.filter((image) => {
+    if (!image || typeof image !== 'object') return false;
+    const src = typeof image.src === 'string' ? image.src.trim() : '';
+    const knownAssetId =
+      (image.storage === 'netlify-asset' && typeof image.assetId === 'string' && image.assetId) ||
+      extractHostedAssetId(src);
+    if (knownAssetId) return true;
+    if (!src) return false;
+    return src.startsWith('data:') || Boolean(isRelativeAssetPath(src));
+  });
+  if (!actionableRefs.length) {
+    return { assetIds: [], createdAssetIds: [], reusedAssetIds: [], stats: null };
   }
 
   const getStoreFn = deps.getStore || defaultGetStore;
   const fetchFn = deps.fetch || globalThis.fetch;
   const isPermanent = Boolean(deps.permanent);
+  const publicationId = deps.publicationId || crypto.randomBytes(8).toString('hex');
   const assetStore = getStoreFn(STORE_NAMES.ASSETS);
-  const collected = [];
+  const indexStore = getStoreFn(STORE_NAMES.ASSET_HASHES);
+  const collected = new Set();
   const createdAssetIds = [];
-  const imageRefs = gatherImageRefs(slides).slice(0, MAX_ASSETS_PER_SHARE);
+  const reusedAssetIds = new Set();
   const dedupeMap = new Map();
-  const globalAssetMap = await buildGlobalAssetHashMap(assetStore);
   let totalSavings = 0;
   let recompressCount = 0;
   let dedupeCount = 0;
@@ -602,16 +744,14 @@ async function externalizeInlineAssets(slides, event, deps = {}) {
   for (const image of imageRefs) {
     if (!image || typeof image !== 'object') continue;
 
-    // Already externalized or inherited from an earlier share/upload: track & extend expiry
+    // Already externalized or inherited from an earlier share/upload: track only.
+    // Expiry/permanence is applied after the share record commits.
     const knownAssetId =
       (image.storage === 'netlify-asset' && typeof image.assetId === 'string' && image.assetId) ||
       extractHostedAssetId(image.src);
     if (knownAssetId) {
-      collected.push(knownAssetId);
-      await extendAssetExpiry(assetStore, knownAssetId, {
-        permanent: isPermanent,
-        upgradeSource: true,
-      });
+      collected.add(knownAssetId);
+      reusedAssetIds.add(knownAssetId);
       continue;
     }
 
@@ -663,14 +803,14 @@ async function externalizeInlineAssets(slides, event, deps = {}) {
         });
         image.assetId = existingAssetId;
         image.storage = 'netlify-asset';
-        collected.push(existingAssetId);
+        collected.add(existingAssetId);
         dedupeCount++;
         totalSavings += buffer.byteLength;
         continue;
       }
 
-      if (globalAssetMap.has(hash)) {
-        const existingAsset = globalAssetMap.get(hash);
+      const existingAsset = await lookupGlobalAssetByHash(assetStore, indexStore, hash);
+      if (existingAsset) {
         image.src = buildAssetUrl(event, existingAsset.assetId, {
           optimize: true,
           width: 1600,
@@ -679,13 +819,8 @@ async function externalizeInlineAssets(slides, event, deps = {}) {
         });
         image.assetId = existingAsset.assetId;
         image.storage = 'netlify-asset';
-        collected.push(existingAsset.assetId);
-
-        await extendAssetExpiry(assetStore, existingAsset.assetId, {
-          permanent: isPermanent,
-          upgradeSource: true,
-        });
-
+        collected.add(existingAsset.assetId);
+        reusedAssetIds.add(existingAsset.assetId);
         globalDedupeCount++;
         dedupeCount++;
         totalSavings += buffer.byteLength;
@@ -735,9 +870,11 @@ async function externalizeInlineAssets(slides, event, deps = {}) {
           recompressed,
           originalBytes: recompressed ? originalSize : finalBuffer.byteLength,
           hash,
-          permanent: isPermanent,
+          permanent: false,
+          pendingPublication: publicationId,
+          leaseExpiresAt: now + ASSET_LEASE_MS,
           createdAt: now,
-          expiresAt: isPermanent ? null : now + TTL.ASSET_MS,
+          expiresAt: now + ASSET_LEASE_MS,
         },
       });
 
@@ -749,7 +886,7 @@ async function externalizeInlineAssets(slides, event, deps = {}) {
       });
       image.assetId = assetId;
       image.storage = 'netlify-asset';
-      collected.push(assetId);
+      collected.add(assetId);
       createdAssetIds.push(assetId);
       dedupeMap.set(hash, assetId);
     } catch (e) {
@@ -774,56 +911,125 @@ async function externalizeInlineAssets(slides, event, deps = {}) {
     savingsPercent: totalOriginalBytes > 0 ? Math.round((totalSavings / totalOriginalBytes) * 100) : 0,
   };
 
-  return { assetIds: collected, createdAssetIds, stats };
+  return {
+    assetIds: Array.from(collected),
+    createdAssetIds,
+    reusedAssetIds: Array.from(reusedAssetIds),
+    stats,
+  };
 }
 
-/**
- * Build a hash map of existing assets for global deduplication.
- * `@netlify/blobs` `list()` returns `{ etag, key }` without metadata, so we
- * fetch missing metadata via `getMetadata(key)` with bounded concurrency.
- */
-async function buildGlobalAssetHashMap(assetStore) {
-  const map = new Map();
-
+async function lookupGlobalAssetByHash(assetStore, indexStore, hash) {
+  if (!hash || !indexStore) return null;
   try {
-    const assets = await assetStore.list();
-    const blobs = (assets.blobs || []).slice(0, 500);
-
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < blobs.length) {
-        const blob = blobs[cursor++];
-        let meta = blob.metadata;
-        if ((!meta || !meta.hash) && typeof assetStore.getMetadata === 'function') {
-          const info = await assetStore.getMetadata(blob.key).catch(() => null);
-          meta = info?.metadata || null;
+    const id = await readBlobStrong(indexStore, 'get', `hash:${hash}`);
+    if (!id || typeof id !== 'string') return null;
+    if (typeof assetStore.getMetadata === 'function') {
+      const info = await readBlobStrong(assetStore, 'getMetadata', id).catch(() => null);
+      if (!info) {
+        try {
+          await indexStore.delete(`hash:${hash}`);
+        } catch {
+          // ignore stale index cleanup failure
         }
-        const hash = meta?.hash;
-        if (hash && !map.has(hash)) {
-          map.set(hash, {
-            assetId: blob.key,
-            bytes: meta?.bytes || 0,
-            createdAt: meta?.createdAt || 0,
-          });
-        }
+        return null;
       }
-    };
-    const workers = Array.from({ length: Math.min(10, blobs.length) }, worker);
-    await Promise.all(workers);
+    }
+    return { assetId: id };
   } catch (error) {
-    console.warn('Failed to build global asset map, continuing without global dedup:', error);
+    console.warn('Global image dedup lookup failed:', error?.message || error);
+    return null;
+  }
+}
+
+async function rollbackStagedAssets(assetStore, createdAssetIds, publicationId) {
+  for (const assetId of createdAssetIds) {
+    try {
+      const info =
+        typeof assetStore.getMetadata === 'function'
+          ? await readBlobStrong(assetStore, 'getMetadata', assetId)
+          : null;
+      const meta = info?.metadata || {};
+      if (meta.pendingPublication !== publicationId) continue;
+      await assetStore.delete(assetId);
+    } catch (error) {
+      console.warn(`Failed to roll back staged asset ${assetId}:`, error?.message || error);
+    }
+  }
+}
+
+async function finalizePublicationAssets(
+  assetStore,
+  indexStore,
+  { publicationId, createdAssetIds, reusedAssetIds, permanent }
+) {
+  for (const assetId of createdAssetIds) {
+    let finalized = false;
+    let lastError = null;
+    for (let attempt = 0; attempt < 3 && !finalized; attempt += 1) {
+      try {
+        const wrapper = await readBlobStrong(assetStore, 'getMetadata', assetId);
+        if (!wrapper) {
+          lastError = new Error('Staged asset metadata missing');
+          continue;
+        }
+        const meta = wrapper.metadata || {};
+        if (meta.pendingPublication && meta.pendingPublication !== publicationId) {
+          finalized = true;
+          break;
+        }
+        if (meta.pendingPublication !== publicationId && !meta.leaseExpiresAt) {
+          finalized = true;
+          break;
+        }
+        const asset = await readBlobStrong(assetStore, 'get', assetId, { type: 'arrayBuffer' });
+        if (!asset) {
+          lastError = new Error('Staged asset bytes missing');
+          continue;
+        }
+        const nextMeta = {
+          ...meta,
+          permanent: Boolean(permanent),
+          expiresAt: permanent ? null : Date.now() + TTL.ASSET_MS,
+          finalizedAt: Date.now(),
+        };
+        delete nextMeta.pendingPublication;
+        delete nextMeta.leaseExpiresAt;
+        await assetStore.set(assetId, asset, { metadata: nextMeta });
+        if (indexStore && meta.hash) {
+          try {
+            await indexStore.set(`hash:${meta.hash}`, assetId);
+          } catch (indexError) {
+            console.warn('Could not index finalized asset hash:', indexError?.message || indexError);
+          }
+        }
+        finalized = true;
+      } catch (error) {
+        lastError = error;
+        console.warn(`Finalize attempt ${attempt + 1} failed for ${assetId}:`, error?.message || error);
+      }
+    }
+    if (!finalized) {
+      throw lastError || new Error(`Could not finalize staged asset ${assetId}`);
+    }
   }
 
-  return map;
+  for (const assetId of reusedAssetIds) {
+    try {
+      await extendAssetExpiry(assetStore, assetId, { permanent, upgradeSource: true });
+    } catch (error) {
+      console.warn(`Could not extend reused asset ${assetId}:`, error);
+    }
+  }
 }
 
 async function extendAssetExpiry(assetStore, assetId, options = {}) {
   try {
     const asset = await readBlobStrong(assetStore, 'get', assetId, { type: 'arrayBuffer' });
-    if (!asset) return;
+    if (!asset) return true;
 
     const wrapper = await readBlobStrong(assetStore, 'getMetadata', assetId);
-    if (!wrapper) return;
+    if (!wrapper) return true;
     const meta = wrapper.metadata || {};
 
     const permanent = Boolean(meta.permanent || options.permanent);
@@ -843,66 +1049,74 @@ async function extendAssetExpiry(assetStore, assetId, options = {}) {
         reuseCount: (meta.reuseCount || 0) + 1,
       },
     });
+    return true;
   } catch (error) {
     console.warn(`Failed to extend expiry for ${assetId}:`, error);
+    return false;
   }
 }
 
 function gatherImageRefs(slides) {
   const refs = [];
-
-  const collectFromUnit = (unit) => {
-    if (!unit || typeof unit !== 'object') return;
-    if (unit.image && typeof unit.image === 'object') {
-      refs.push(unit.image);
-    }
-    if (typeof unit.imageData === 'string' && unit.imageData.startsWith('data:')) {
-      // Promote legacy graph imageData into normalized `image` slot before externalization
-      unit.image = { src: unit.imageData, alt: unit.description || unit.headline || unit.title || 'Graph' };
-      delete unit.imageData;
-      refs.push(unit.image);
-    }
-    if (Array.isArray(unit.media)) {
-      unit.media.forEach((item) => {
-        if (item?.image && typeof item.image === 'object') {
-          refs.push(item.image);
-        }
-      });
-    }
-    if (Array.isArray(unit.items)) {
-      unit.items.forEach((item) => {
-        if (item?.image && typeof item.image === 'object') {
-          refs.push(item.image);
-        }
-      });
-    }
-    if (unit.left?.image && typeof unit.left.image === 'object') {
-      refs.push(unit.left.image);
-    }
-    if (unit.right?.image && typeof unit.right.image === 'object') {
-      refs.push(unit.right.image);
-    }
-    if (Array.isArray(unit.pillars)) {
-      unit.pillars.forEach((pillar) => {
-        if (pillar && typeof pillar.image === 'string' && pillar.image.trim()) {
-          pillar.image = { src: pillar.image, alt: pillar.title || '' };
-        }
-        if (pillar?.image && typeof pillar.image === 'object') {
-          refs.push(pillar.image);
-        }
-      });
-    }
-  };
-
+  if (!Array.isArray(slides)) return refs;
   slides.forEach((slide) => {
     if (!slide || typeof slide !== 'object') return;
-    if (Array.isArray(slide.frames) && slide.frames.length > 0) {
-      slide.frames.forEach(collectFromUnit);
-    } else {
-      collectFromUnit(slide);
-    }
+    walkSlideImages(slide, ({ container, key, image, isLegacyGraphData }) => {
+      if (!container || !key) return;
+      if (isLegacyGraphData) {
+        if (typeof image === 'string' && image.startsWith('data:')) {
+          // Promote legacy graph imageData into normalized `image` slot before externalization
+          container.image = {
+            src: image,
+            alt: container.description || container.headline || container.title || 'Graph',
+          };
+          if (key === 'imageData') delete container.imageData;
+          refs.push(container.image);
+        }
+        return;
+      }
+      if (key !== 'image') return;
+      if (typeof image === 'string' && image.trim()) {
+        container.image = { src: image, alt: container.title || container.alt || '' };
+        refs.push(container.image);
+        return;
+      }
+      if (image && typeof image === 'object') {
+        refs.push(image);
+      }
+    });
   });
   return refs;
+}
+
+function shareImageIdentityKey(image) {
+  if (!image || typeof image !== 'object') return null;
+  const src = typeof image.src === 'string' ? image.src.trim() : '';
+  const knownAssetId =
+    (image.storage === 'netlify-asset' && typeof image.assetId === 'string' && image.assetId) ||
+    extractHostedAssetId(src);
+  if (knownAssetId) return `asset:${knownAssetId}`;
+  if (!src) return null;
+  if (src.startsWith('data:')) {
+    try {
+      const { buffer } = decodeDataUrl(src);
+      return `hash:${hashImageContent(buffer)}`;
+    } catch {
+      return `invalid-data:${src.length}:${src.slice(0, 64)}`;
+    }
+  }
+  if (isRelativeAssetPath(src)) return `relative:${src}`;
+  return `external:${src}`;
+}
+
+export function collectShareImageInventory(slides) {
+  const refs = gatherImageRefs(slides);
+  const seen = new Set();
+  for (const image of refs) {
+    const key = shareImageIdentityKey(image);
+    if (key) seen.add(key);
+  }
+  return { refCount: refs.length, uniqueCount: seen.size };
 }
 
 // Netlify Functions v2 entrypoint — automatically provides NETLIFY_BLOBS_CONTEXT

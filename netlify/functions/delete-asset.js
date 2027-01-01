@@ -77,27 +77,36 @@ export async function handler(event) {
     }
 
     const store = getStore(STORE_NAMES.ASSETS);
-    let deleted = 0;
-    let skipped = 0;
+    const deletedIds = [];
+    const skippedIds = [];
+    const failedIds = [];
 
     for (const id of ids) {
       try {
         const wrapper = await store.getMetadata(id);
         if (PROTECTED_SOURCES.has(wrapper?.metadata?.source)) {
-          skipped += 1;
+          skippedIds.push(id);
           continue;
         }
         await store.delete(id);
-        deleted += 1;
+        deletedIds.push(id);
       } catch (error) {
         console.warn('Failed to delete asset', id, error);
+        failedIds.push(id);
       }
     }
 
     return {
       statusCode: 200,
       headers,
-      body: JSON.stringify({ deleted, skipped }),
+      body: JSON.stringify({
+        deleted: deletedIds.length,
+        skipped: skippedIds.length,
+        failed: failedIds.length,
+        deletedIds,
+        skippedIds,
+        failedIds,
+      }),
     };
   } catch (error) {
     console.error('Asset delete failed', error);

@@ -152,38 +152,123 @@ export function showImageError(placeholderElement, message) {
     }, 3000);
 }
 
+const MAX_DELETE_BATCH = 25;
+const MAX_DELETE_BODY_BYTES = 16_000;
+const MAX_DELETE_ATTEMPTS = 3;
+
 export function maybeScheduleAssetCleanup(image) {
     if (!image || !image.assetId) return;
+    if (assetDeletionQueue.has(image.assetId)) return;
     debug('Scheduling asset cleanup for:', image.assetId);
-    assetDeletionQueue.set(image.assetId, Date.now());
+    assetDeletionQueue.set(image.assetId, { attempts: 0, queuedAt: Date.now() });
     scheduleFlush();
 }
 
-function scheduleFlush() {
+function scheduleFlush(delay = 10000) {
     if (assetCleanupTimer) return;
     assetCleanupTimer = setTimeout(() => {
-        flushAssetDeletions();
         assetCleanupTimer = null;
-    }, 10000);
+        void flushAssetDeletions();
+    }, delay);
+}
+
+function noteBatchFailure(batch) {
+    for (const id of batch) {
+        const entry = assetDeletionQueue.get(id);
+        if (!entry) continue;
+        entry.attempts = (entry.attempts || 0) + 1;
+        if (entry.attempts >= MAX_DELETE_ATTEMPTS) {
+            assetDeletionQueue.delete(id);
+            console.warn('Dropping asset deletion after retries:', id);
+        }
+    }
+}
+
+function takeDeleteBatch() {
+    const batch = [];
+    let approxBytes = 32;
+    for (const id of assetDeletionQueue.keys()) {
+        if (batch.length >= MAX_DELETE_BATCH) break;
+        const nextBytes = approxBytes + String(id).length + 4;
+        if (batch.length > 0 && nextBytes > MAX_DELETE_BODY_BYTES) break;
+        batch.push(id);
+        approxBytes = nextBytes;
+    }
+    return batch;
 }
 
 export async function flushAssetDeletions() {
-    if (assetDeletionQueue.size === 0) return;
+    if (assetDeletionQueue.size === 0) return { ok: true, remaining: 0 };
 
-    const assetsToDelete = Array.from(assetDeletionQueue.keys());
-    debug('Flushing asset deletions:', assetsToDelete);
+    while (assetDeletionQueue.size > 0) {
+        const assetsToDelete = takeDeleteBatch();
+        if (assetsToDelete.length === 0) break;
+        debug('Flushing asset deletions:', assetsToDelete);
 
-    try {
-        await fetch('/.netlify/functions/delete-asset', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: assetsToDelete }),
-            keepalive: true,
-        });
-        assetDeletionQueue.clear();
-    } catch (error) {
-        console.warn('Failed to flush asset deletions:', error);
+        let response;
+        try {
+            response = await fetch('/.netlify/functions/delete-asset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: assetsToDelete }),
+                keepalive: true,
+            });
+        } catch (error) {
+            console.warn('Failed to flush asset deletions:', error);
+            noteBatchFailure(assetsToDelete);
+            break;
+        }
+
+        let payload = null;
+        try {
+            payload = await response.json();
+        } catch {
+            payload = null;
+        }
+
+        if (!response.ok) {
+            noteBatchFailure(assetsToDelete);
+            break;
+        }
+
+        const acked = new Set();
+        if (
+            Array.isArray(payload?.deletedIds) ||
+            Array.isArray(payload?.skippedIds) ||
+            Array.isArray(payload?.failedIds)
+        ) {
+            for (const id of payload.deletedIds || []) acked.add(id);
+            for (const id of payload.skippedIds || []) acked.add(id);
+        } else if (
+            Number(payload?.deleted || 0) + Number(payload?.skipped || 0) >=
+            assetsToDelete.length
+        ) {
+            assetsToDelete.forEach((id) => acked.add(id));
+        }
+
+        for (const id of assetsToDelete) {
+            if (acked.has(id)) {
+                assetDeletionQueue.delete(id);
+            } else {
+                const entry = assetDeletionQueue.get(id);
+                if (!entry) continue;
+                entry.attempts = (entry.attempts || 0) + 1;
+                if (entry.attempts >= MAX_DELETE_ATTEMPTS) {
+                    assetDeletionQueue.delete(id);
+                    console.warn('Dropping asset deletion after retries:', id);
+                }
+            }
+        }
+        if (acked.size === 0) break;
     }
+
+    if (assetDeletionQueue.size > 0) {
+        scheduleFlush(10000);
+    } else if (assetCleanupTimer) {
+        clearTimeout(assetCleanupTimer);
+        assetCleanupTimer = null;
+    }
+    return { ok: assetDeletionQueue.size === 0, remaining: assetDeletionQueue.size };
 }
 
 export function cleanupSlideAssets(slide) {

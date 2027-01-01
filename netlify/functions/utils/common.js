@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 
 export const STORE_NAMES = {
   ASSETS: 'deck-assets',
+  ASSET_HASHES: 'deck-asset-hashes',
   SHARES: 'shared-decks',
 };
 
