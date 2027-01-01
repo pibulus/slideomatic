@@ -13,10 +13,7 @@ let statusHideTimer = null;
 let activeShareController = null;
 let openShareModalFn = () => {};
 let flushPendingEditsHook = () => ({ ok: true, invalidDraft: null });
-
-// Cache the most recent generated link for the exact slide+theme+options signature
-let lastShareSignature = '';
-let lastShareResult = null;
+let downloadPdfHook = null;
 
 export function openShareModal() {
   openShareModalFn();
@@ -25,6 +22,9 @@ export function openShareModal() {
 export function initShareModal(options = {}) {
   if (typeof options.flushPendingEdits === 'function') {
     flushPendingEditsHook = options.flushPendingEdits;
+  }
+  if (typeof options.downloadPdf === 'function') {
+    downloadPdfHook = options.downloadPdf;
   }
   const shareBtn = document.getElementById('share-deck-btn');
   const shareModal = document.getElementById('share-modal');
@@ -36,7 +36,13 @@ export function initShareModal(options = {}) {
   const statusDiv = document.getElementById('share-status');
   const generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('share-generate-btn'));
   const exportJsonBtn = document.getElementById('share-export-json-btn');
+  const exportPdfBtn = document.getElementById('share-export-pdf-btn');
   const details = document.getElementById('share-details');
+  const preflightEl = document.getElementById('share-preflight');
+  const resultEl = document.getElementById('share-result');
+  const openViewLink = /** @type {HTMLAnchorElement|null} */ (document.getElementById('share-open-view'));
+  const passwordField = document.getElementById('share-password-field');
+  const audienceInputs = Array.from(document.querySelectorAll('input[name="share-audience"]'));
   const slugInput = /** @type {HTMLInputElement|null} */ (document.getElementById('share-slug-input'));
   const passwordInput = /** @type {HTMLInputElement|null} */ (document.getElementById('share-password-input'));
 
@@ -46,18 +52,26 @@ export function initShareModal(options = {}) {
     nativeBtn.hidden = typeof navigator === 'undefined' || typeof navigator.share !== 'function';
   }
 
+  const syncAudienceFields = () => {
+    const audience = getSelectedAudience();
+    if (passwordField) passwordField.hidden = audience !== 'locked';
+  };
+  syncAudienceFields();
+
   shareBtn?.addEventListener('click', () => openModal());
   closeBtn?.addEventListener('click', closeShareModal);
   backdrop?.addEventListener('click', closeShareModal);
 
   generateBtn?.addEventListener('click', async () => {
-    await generateLink();
+    await generateLink({ autoCopy: true });
   });
+
+  audienceInputs.forEach((input) => input.addEventListener('change', syncAudienceFields));
 
   const handleOptionKeydown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      generateLink();
+      generateLink({ autoCopy: true });
     }
   };
   slugInput?.addEventListener('keydown', handleOptionKeydown);
@@ -65,7 +79,7 @@ export function initShareModal(options = {}) {
 
   const handleOptionInput = () => {
     if (urlInput && urlInput.value) {
-      showShareStatus('Options edited — click Apply & refresh to update the link.', 'loading');
+      showShareStatus('Options edited — close and reopen Share to create a fresh link.', 'loading');
     }
   };
   slugInput?.addEventListener('input', handleOptionInput);
@@ -75,6 +89,18 @@ export function initShareModal(options = {}) {
     const exported = await downloadDeck();
     if (exported) showShareStatus('.sld deck downloaded.', 'success', 2000);
   });
+
+  exportPdfBtn?.addEventListener('click', async () => {
+    if (typeof downloadPdfHook !== 'function') return;
+    showShareStatus('Rendering PDF of visible frames…', 'loading');
+    await downloadPdfHook();
+    showShareStatus('PDF export started — check your downloads.', 'success', 2400);
+  });
+
+  function getSelectedAudience() {
+    const checked = audienceInputs.find((input) => input.checked);
+    return checked?.value === 'locked' ? 'locked' : 'open';
+  }
 
   copyBtn?.addEventListener('click', async () => {
     await copyShareUrl();
@@ -127,9 +153,9 @@ export function initShareModal(options = {}) {
 
   function computeDeckSignature() {
     const slug = (slugInput?.value || '').trim();
-    const pw = (passwordInput?.value || '').trim();
+    const pw = getSelectedAudience() === 'locked' ? (passwordInput?.value || '').trim() : '';
     const storedMeta = readStoredDeckPortableMeta(activeDeckId);
-    return `${JSON.stringify(slides)}|${JSON.stringify(getCurrentTheme() || '')}|${slug}|${pw}|${storedMeta.name}|${storedMeta.customName}|${JSON.stringify(storedMeta.autolinks)}`;
+    return `${JSON.stringify(slides)}|${JSON.stringify(getCurrentTheme() || '')}|${slug}|${getSelectedAudience()}|${pw}|${storedMeta.name}|${storedMeta.customName}|${JSON.stringify(storedMeta.autolinks)}`;
   }
 
   function syncPassportSlugHint() {
@@ -163,31 +189,16 @@ export function initShareModal(options = {}) {
     document.addEventListener('keydown', keydownHandler);
 
     syncPassportSlugHint();
+    resetShareModalState();
 
     const flushResult = flushPendingEditsHook();
     if (flushResult && flushResult.ok === false) {
-      resetShareModalState();
       showShareStatus('Fix the slide JSON draft before sharing.', 'error');
       focusFirstElement(shareModal);
       return;
     }
 
-    // Reuse cached link if deck & options haven't changed; otherwise generate
-    // immediately so tapping Share gives an instant, copied link in one move.
-    const currentSig = computeDeckSignature();
-    if (lastShareResult && lastShareSignature === currentSig) {
-      if (urlInput) urlInput.value = lastShareResult.url;
-      if (copyBtn) copyBtn.disabled = false;
-      if (nativeBtn) nativeBtn.disabled = false;
-      if (generateBtn) generateBtn.textContent = 'Apply & refresh';
-      updateShareDetails(lastShareResult);
-      hideShareStatus();
-      copyShareUrl({ silentFailure: true });
-    } else {
-      resetShareModalState();
-      generateLink({ autoCopy: true });
-    }
-
+    // Share always opens on the preflight choices; creating a link is explicit.
     focusFirstElement(shareModal);
   }
 
@@ -219,40 +230,55 @@ export function initShareModal(options = {}) {
     if (urlInput) urlInput.value = '';
     if (slugInput) slugInput.value = '';
     if (passwordInput) passwordInput.value = '';
+    if (preflightEl) preflightEl.hidden = false;
+    if (resultEl) resultEl.hidden = true;
+    if (openViewLink) {
+      openViewLink.hidden = true;
+      openViewLink.href = '#';
+    }
+    audienceInputs.forEach((input) => {
+      input.checked = input.value === 'open';
+    });
+    if (passwordField) passwordField.hidden = true;
     const optionsDetails = /** @type {HTMLDetailsElement|null} */ (document.getElementById('share-options-details'));
     if (optionsDetails) optionsDetails.open = false;
     updateShareDetails(null);
     hideShareStatus();
     if (copyBtn) copyBtn.disabled = true;
     if (nativeBtn) nativeBtn.disabled = true;
-    if (generateBtn) generateBtn.textContent = 'Apply & refresh';
+    if (generateBtn) generateBtn.textContent = 'Create 90-day link';
   }
 
   async function generateLink({ autoCopy = false } = {}) {
     if (generateBtn?.getAttribute('data-loading') === 'true') return;
+    const audience = getSelectedAudience();
+    if (audience === 'locked' && !(passwordInput?.value || '').trim()) {
+      showShareStatus('Add a passphrase, or choose Anyone with the link.', 'error');
+      passwordInput?.focus();
+      return;
+    }
     generateBtn?.setAttribute('data-loading', 'true');
-    showShareStatus('Creating share link…', 'loading');
+    showShareStatus('Creating link…', 'loading');
     try {
       const result = await buildShareUrl();
       if (!shareModal.classList.contains('is-open')) return;
-      lastShareSignature = computeDeckSignature();
-      lastShareResult = result;
       if (urlInput) urlInput.value = result.url;
       updateShareDetails(result);
       if (copyBtn) copyBtn.disabled = false;
       if (nativeBtn) nativeBtn.disabled = false;
-      if (generateBtn) generateBtn.textContent = 'Apply & refresh';
+      if (openViewLink) {
+        openViewLink.href = result.url;
+        openViewLink.hidden = false;
+      }
+      if (preflightEl) preflightEl.hidden = true;
+      if (resultEl) resultEl.hidden = false;
       if (autoCopy) {
         const copied = await copyShareUrl({ silentFailure: true });
         if (!copied) {
-          showShareStatus('Link ready — click Copy.', 'success', 2600);
+          showShareStatus('Link ready — click Copy, or open the audience view.', 'success', 2600);
         }
       } else {
-        showShareStatus(
-          result.mode === 'server' ? 'Fresh link ready' : 'URL link ready',
-          'success',
-          2600
-        );
+        showShareStatus('Link ready — open the audience view when you are.', 'success', 2600);
       }
     } catch (error) {
       if (!shareModal.classList.contains('is-open')) return;
@@ -314,7 +340,9 @@ export function initShareModal(options = {}) {
 
     if (result.mode === 'server') {
       const bytes = result.bytes ? ` · ${formatShareBytes(result.bytes)}` : '';
-      const lockNote = result.passwordProtected ? ' · Passphrase locked' : '';
+      const lockNote = result.passwordProtected
+        ? ' · Passphrase locked'
+        : ' · Open to anyone with the link';
       const permNote = result.permanent
         ? ' · Permanent Passport link'
         : result.expiresAt
@@ -344,7 +372,11 @@ export function initShareModal(options = {}) {
     }
 
     const customSlug = (slugInput?.value || '').trim();
-    const password = (passwordInput?.value || '').trim();
+    const audience = getSelectedAudience();
+    const password = audience === 'locked' ? (passwordInput?.value || '').trim() : '';
+    if (audience === 'locked' && !password) {
+      throw new Error('Add a passphrase, or choose Anyone with the link.');
+    }
     let passportToken = '';
     try {
       passportToken = (localStorage.getItem('softstack_passport_token') || '').trim();
@@ -368,6 +400,7 @@ export function initShareModal(options = {}) {
       meta: {
         ...portable.meta,
         title: deckName,
+        audience,
         createdAt: Date.now(),
         ...(password ? { password } : {}),
       },

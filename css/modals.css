@@ -364,6 +364,88 @@
   gap: 8px;
 }
 
+.share-modal__section[hidden],
+.share-modal__preflight[hidden],
+.share-modal__open-view[hidden] {
+  display: none;
+}
+
+.share-modal__preflight-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.share-modal__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-modal__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 6px 11px;
+  border: 2px solid var(--ink, #1e1714);
+  border-radius: 12px;
+  background: var(--card-cream, #fbf1e4);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.share-modal__choice:has(input:checked) {
+  background: var(--riso-yellow, #feca57);
+}
+
+.share-modal__choice input {
+  accent-color: var(--ink, #1e1714);
+  margin: 0;
+}
+
+.share-modal__create-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.share-modal__create-row .button {
+  min-height: 44px;
+}
+
+.share-modal__open-view {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 2.5px solid var(--ink, #1e1714);
+  border-radius: 999px;
+  background: var(--riso-green, #34d399);
+  color: var(--ink, #1e1714);
+  font-size: 0.86rem;
+  font-weight: 800;
+  text-decoration: none;
+  box-shadow: 2px 2px 0 rgba(30, 23, 20, 0.2);
+}
+
+.share-modal__open-view:hover,
+.share-modal__open-view:focus-visible {
+  transform: translate(-2px, -2px);
+  box-shadow: 4px 4px 0 rgba(30, 23, 20, 0.24);
+  outline: none;
+}
+
+@media (max-width: 520px) {
+  .share-modal__preflight-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .share-modal__actions {
   flex-direction: row;
   flex-wrap: wrap;

@@ -450,7 +450,7 @@ function ensureModalDom() {
 
       <div class="som-passport-modal__panel" id="som-passport-unlinked">
         <p class="som-pass-soon">Sync saved decks</p>
-        <p class="som-pass-price">Use your four words to link encrypted deck sync in this browser. Paid Passport perks and checkout are not available here yet.</p>
+        <p class="som-pass-price">Same key, separate collections. Keep these words private. Use your four words to link encrypted deck sync in this browser; paid Passport perks and checkout are not available here yet.</p>
         <button type="button" class="som-pass-link-btn som-pass-redeem-btn" id="som-passport-link-toggle">
           Use my four words
         </button>

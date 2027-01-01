@@ -366,7 +366,50 @@
             </button>
           </div>
           <div class="share-modal__body">
-            <div class="share-modal__section">
+            <div class="share-modal__section share-modal__preflight" id="share-preflight">
+              <div class="share-modal__preflight-grid">
+                <div class="share-modal__field">
+                  <span class="share-modal__label">Who can open it</span>
+                  <div class="share-modal__choices" role="radiogroup" aria-label="Audience">
+                    <label class="share-modal__choice">
+                      <input type="radio" name="share-audience" value="open" checked />
+                      <span>Anyone with the link</span>
+                    </label>
+                    <label class="share-modal__choice">
+                      <input type="radio" name="share-audience" value="locked" />
+                      <span>Passphrase locked</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="share-modal__field">
+                  <span class="share-modal__label">Lifetime</span>
+                  <p class="share-modal__label-hint" id="share-lifetime-hint">90 days after the last view. Hosted share links are public to anyone with the URL.</p>
+                </div>
+              </div>
+              <div class="share-modal__field" id="share-password-field" hidden>
+                <label for="share-password-input" class="share-modal__label">
+                  Passphrase <span class="share-modal__label-hint">viewers type it to unlock</span>
+                </label>
+                <input
+                  type="password"
+                  id="share-password-input"
+                  class="share-modal__input"
+                  autocomplete="new-password"
+                  placeholder="Type a passphrase"
+                />
+              </div>
+              <p class="share-modal__label-hint">
+                Creating a link publishes this deck, its title, theme and images to Slide-o-Matic hosting.
+                <a href="/privacy.html" target="_blank" rel="noopener">What leaves the browser</a>
+              </p>
+              <div class="share-modal__create-row">
+                <button type="button" class="button button--primary" id="share-generate-btn">Create 90-day link</button>
+                <button type="button" class="button button--secondary" id="share-export-json-btn">Export .sld</button>
+                <button type="button" class="button button--secondary" id="share-export-pdf-btn">Export PDF</button>
+              </div>
+            </div>
+
+            <div class="share-modal__section" id="share-result" hidden>
               <div class="share-modal__input-group">
                 <input
                   type="text"
@@ -375,7 +418,7 @@
                   readonly
                   value=""
                   aria-label="Share link"
-                  placeholder="Building link…"
+                  placeholder="Link appears here"
                 />
                 <button type="button" class="share-modal__copy-btn" id="share-copy-btn" title="Copy link to clipboard" aria-label="Copy share link" disabled>
                   Copy
@@ -385,20 +428,17 @@
                 </button>
               </div>
               <p class="share-modal__hint" id="share-details" hidden></p>
-              <p class="share-modal__label-hint" style="margin: 8px 0 0">
-                Publishing sends this deck, its title, theme and images to Slide-o-Matic hosting.
-                <a href="/privacy.html" target="_blank" rel="noopener">What leaves the browser</a>
-              </p>
+              <a class="share-modal__open-view" id="share-open-view" href="#" target="_blank" rel="noopener" hidden>Open audience view →</a>
             </div>
 
             <div class="share-modal__status" id="share-status" role="status" aria-live="polite"></div>
 
             <details class="share-modal__options" id="share-options-details">
-              <summary class="share-modal__options-summary">Options &amp; backup <span class="share-modal__label-hint">passphrase, custom slug, JSON</span></summary>
+              <summary class="share-modal__options-summary">Custom link &amp; backup <span class="share-modal__label-hint">optional Passport-gated slug, .sld export</span></summary>
               <div class="share-modal__options-grid">
                 <div class="share-modal__field" id="share-slug-field">
                   <label for="share-slug-input" class="share-modal__label">
-                    Custom link <span class="share-modal__label-hint" id="share-slug-hint">3–40 letters, numbers, hyphens (Passport)</span>
+                    Custom link <span class="share-modal__label-hint" id="share-slug-hint">3–40 letters, numbers, hyphens (Passport eligibility is checked when creating the link)</span>
                   </label>
                   <input
                     type="text"
@@ -409,22 +449,6 @@
                     spellcheck="false"
                     placeholder="e.g. zines-and-machines"
                   />
-                </div>
-                <div class="share-modal__field">
-                  <label for="share-password-input" class="share-modal__label">
-                    Passphrase lock <span class="share-modal__label-hint">optional</span>
-                  </label>
-                  <input
-                    type="password"
-                    id="share-password-input"
-                    class="share-modal__input"
-                    autocomplete="new-password"
-                    placeholder="Leave blank for open access"
-                  />
-                </div>
-                <div class="share-modal__section share-modal__actions">
-                  <button type="button" class="button button--primary" id="share-generate-btn">Apply &amp; refresh</button>
-                  <button type="button" class="button button--secondary" id="share-export-json-btn">Export .sld</button>
                 </div>
               </div>
             </details>
@@ -574,7 +598,7 @@
           </button>
         </div>
         <p class="cheat-console__hint" id="cheat-console-hint">
-          Describe an idea in plain language to draft a single slide or an 8-slide starter deck. Voice recordings, prompts and selected images go through Slide-o-Matic to Google for processing. A personal key in <strong>Deck settings (S)</strong> bills requests to your own Google quota.
+          Describe an idea in plain language to draft a single slide or an 8-slide starter deck. At the mic: <strong>Audio is sent for transcription.</strong> Voice recordings, prompts and selected images go through Slide-o-Matic to Google for processing. A personal key in <strong>Deck settings (S)</strong> bills requests to your own Google quota.
         </p>
         <div class="cheat-console__compose">
           <div class="cheat-console__said-col">
@@ -592,8 +616,8 @@
                 type="button"
                 class="cheat-console__mic"
                 id="cheat-console-dictate"
-                aria-label="Dictate prompt"
-                title="Dictate prompt"
+                aria-label="Dictate prompt — audio is sent for transcription"
+                title="Dictate prompt — audio is sent for transcription"
               >
                 <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"/><path d="M12 17v4.5"/><path d="M8.5 21.5h7"/></svg>
               </button>

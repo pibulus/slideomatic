@@ -169,9 +169,9 @@ export function renderMembershipCard({
 
 	const flipBtn = isPreview
 		? ""
-		: `<button type="button" class="passport-flip-btn" data-passport-flip-toggle aria-label="Flip passport to show pairing QR code and stamps" aria-pressed="${
+		: `<button type="button" class="passport-flip-btn" data-passport-flip-toggle aria-label="Pair device — reveal QR code and stamps" aria-pressed="${
 				isFlipped ? "true" : "false"
-		  }"><span class="passport-flip-btn__text">QR</span><span class="passport-flip-btn__glyph" aria-hidden="true">↻</span></button>`;
+		  }"><span class="passport-flip-btn__text">Pair</span><span class="passport-flip-btn__glyph" aria-hidden="true">↻</span></button>`;
 
 	const classes = [
 		"passport-card",

@@ -96,8 +96,8 @@ function buildTextareaField(field, value, placeholder, { label = '', hint = '', 
         type="button"
         class="edit-drawer__dictate-btn"
         data-dictate-target="${targetId}"
-        aria-label="Dictate ${escapeHtml(label || placeholder)}"
-        title="Dictate ${escapeHtml(label || placeholder)}"
+        aria-label="Dictate ${escapeHtml(label || placeholder)} — audio is sent for transcription"
+        title="Dictate ${escapeHtml(label || placeholder)} — audio is sent for transcription"
       >
         ${iconSvg('mic', { size: 13 })}
         <span>Mic</span>

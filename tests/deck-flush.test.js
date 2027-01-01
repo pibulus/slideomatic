@@ -34,7 +34,8 @@ test('finding 11: main installs lifecycle barriers and passes flush hooks to bou
   assert.ok(main.includes('flushPendingEditsBeforeSnapshot()'));
   assert.ok(main.includes('flushPendingDeckTitle();'));
   assert.ok(main.includes('flushPendingEdits: flushPendingEditsBeforeSnapshot'));
-  assert.ok(main.includes('initShareModal({ flushPendingEdits: flushPendingEditsBeforeSnapshot })'));
+  assert.ok(main.includes('initShareModal({'));
+  assert.ok(main.includes('flushPendingEdits: flushPendingEditsBeforeSnapshot'));
   assert.ok(main.includes('flushEditDrawerEdits'));
 });
 

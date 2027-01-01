@@ -50,10 +50,43 @@ test('launcher puts the playable example next to Start blank / Speak a deck and 
   assert.ok(index.includes('Every suburb deserves a terrible band.'));
   assert.ok(index.includes('Good bands move away.'));
   assert.ok(index.includes('id="resume-bar"'));
+  assert.ok(index.includes('class="resume-card"'));
+  assert.ok(index.includes("launchStage?.classList.add('has-last-deck')"));
   assert.ok(index.includes('Last deck · pick up where you left off'));
   const css = read('css/landing.css');
   assert.ok(css.includes('.launch-stage'));
   assert.ok(css.includes('.talk-demo'));
+  assert.ok(css.includes('.launch-stage.has-last-deck .talk-demo'));
+});
+
+test('share opens preflight only; Create 90-day link is explicit beside exports and opens audience view', () => {
+  const deck = read('deck.html');
+  for (const snippet of [
+    'id="share-preflight"',
+    'name="share-audience"',
+    'Anyone with the link',
+    'Passphrase locked',
+    '90 days after the last view',
+    'Create 90-day link',
+    'id="share-export-json-btn"',
+    'id="share-export-pdf-btn"',
+    'id="share-open-view"',
+    'Open audience view',
+    'Audio is sent for transcription.',
+  ]) {
+    assert.ok(deck.includes(snippet), `deck.html has ${snippet}`);
+  }
+  const modal = read('modules/share-modal.js');
+  const openBody = modal.slice(modal.indexOf('function openModal()'), modal.indexOf('openShareModalFn = openModal'));
+  assert.ok(!openBody.includes('generateLink('), 'opening Share never publishes or copies');
+  assert.ok(openBody.includes('resetShareModalState();'));
+  assert.ok(modal.includes('await generateLink({ autoCopy: true })'));
+  assert.ok(modal.includes('preflightEl.hidden = true'));
+  assert.ok(modal.includes('openViewLink.hidden = false'));
+  const main = read('main.js');
+  assert.ok(main.includes('downloadPdf: () => handleDownloadPdf(getEditDrawerContext())'));
+  const forms = read('modules/edit-drawer-forms.js');
+  assert.ok(forms.includes('audio is sent for transcription'));
 });
 
 test('voice handoff shows the scrappy sentence beside three titles and retains the take', () => {
@@ -91,6 +124,7 @@ test('Passport sample copy, wording and collectible-face privacy', () => {
   const modal = read('modules/passport-modal.js');
   assert.ok(modal.includes('<li>Sync saved decks</li>'));
   assert.ok(modal.includes('Use my four words'));
+  assert.ok(modal.includes('Same key, separate collections. Keep these words private.'));
   assert.ok(!modal.includes('passkey'));
 
   const phrase = 'umbra-scanner-amplify-cosmos';

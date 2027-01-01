@@ -140,14 +140,7 @@
         </div>
 
         <div class="start-deck">
-          <div class="resume-bar" id="resume-bar" hidden>
-            <button class="resume-bar__btn" type="button" data-action="resume">
-              <span class="resume-bar__kicker">Last deck · pick up where you left off</span>
-              <span class="resume-bar__name" id="resume-bar-name">Resume deck</span>
-            </button>
-          </div>
-
-          <div class="launch-stage">
+          <div class="launch-stage" id="launch-stage">
             <div class="launch-actions">
               <a class="start-card start-card--blank" href="deck.html#deck=new&open=edit">
                 <span class="start-card__head">
@@ -183,6 +176,14 @@
                 </div>
                 <button type="button" class="talk-demo__use" id="talk-demo-use" data-use-structure="templates/the-weird-one.json">Use this structure</button>
               </footer>
+            </section>
+
+            <section class="resume-card" id="resume-bar" hidden aria-label="Last deck">
+              <button class="resume-bar__btn" type="button" data-action="resume">
+                <span class="resume-bar__kicker">Last deck · pick up where you left off</span>
+                <span class="resume-bar__name" id="resume-bar-name">Resume deck</span>
+                <span class="resume-bar__hint">Open your last deck →</span>
+              </button>
             </section>
           </div>
 
@@ -225,8 +226,13 @@
           </div>
           <div class="deck-shelf__actions">
             <button class="link-button" type="button" data-passport-open data-passport-badge>Passport sync</button>
-            <button class="link-button" type="button" data-new-mode="upload">Import .sld</button>
-            <button class="link-button" type="button" data-new-mode="paste">Paste JSON</button>
+            <details class="deck-shelf__import">
+              <summary class="link-button">Import</summary>
+              <div class="deck-shelf__import-menu">
+                <button class="link-button" type="button" data-new-mode="upload">Import .sld</button>
+                <button class="link-button" type="button" data-new-mode="paste">Paste JSON</button>
+              </div>
+            </details>
           </div>
         </header>
         <ul class="deck-shelf__list" id="deck-shelf-list">
@@ -741,14 +747,17 @@
 
       function updateResumeButtonLabel() {
         if (!resumeBar || !resumeBarName) return;
+        const launchStage = resumeBar.closest('.launch-stage');
         if (deckShelfCache.length === 0) {
           resumeBar.hidden = true;
+          launchStage?.classList.remove('has-last-deck');
           return;
         }
         const lastDeckId = getLastDeckId();
         const targetDeck = deckShelfCache.find((deck) => deck.id === lastDeckId) || deckShelfCache[0];
         resumeBarName.textContent = `${targetDeck.name} · ${targetDeck.slideCount} ${targetDeck.slideCount === 1 ? 'slide' : 'slides'}`;
         resumeBar.hidden = false;
+        launchStage?.classList.add('has-last-deck');
       }
 
       function createDeckCard(deck) {

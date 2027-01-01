@@ -1044,6 +1044,40 @@ a.button--secondary:hover {
   z-index: 1;
 }
 
+.deck-shelf__import {
+  position: relative;
+  display: inline-block;
+}
+
+.deck-shelf__import summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.deck-shelf__import summary::-webkit-details-marker {
+  display: none;
+}
+
+.deck-shelf__import-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 150px;
+  padding: 10px;
+  background: var(--card-cream, #fbf1e4);
+  border: 2.5px solid var(--ink, #1e1714);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 rgba(30, 23, 20, 0.2);
+}
+
+.deck-shelf__import-menu .link-button {
+  justify-content: flex-start;
+}
+
 .deck-shelf__actions {
   display: flex;
   flex-wrap: wrap;
@@ -1752,4 +1786,44 @@ a.button--secondary:hover {
   * {
     box-shadow: none !important;
   }
+}
+
+/* On return, the last deck takes the playable example slot. */
+.launch-stage.has-last-deck .talk-demo {
+  display: none;
+}
+
+.resume-card {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.resume-card[hidden] {
+  display: none;
+}
+
+.resume-card .resume-bar__btn {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  padding: clamp(18px, 2.4vw, 24px);
+  min-height: 196px;
+  border-width: 3px;
+  border-radius: 20px;
+  box-shadow: 5px 5px 0 rgba(30, 23, 20, 0.2);
+}
+
+.resume-card .resume-bar__name {
+  font-size: clamp(1.25rem, 2.3vw, 1.7rem);
+  line-height: 1.1;
+}
+
+.resume-bar__hint {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink);
+  opacity: 0.82;
 }

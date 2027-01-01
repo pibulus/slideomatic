@@ -948,7 +948,10 @@ async function initDeckWithTheme() {
     setActiveSlide,
   });
 
-  initShareModal({ flushPendingEdits: flushPendingEditsBeforeSnapshot });
+  initShareModal({
+    flushPendingEdits: flushPendingEditsBeforeSnapshot,
+    downloadPdf: () => handleDownloadPdf(getEditDrawerContext()),
+  });
 
   initSpeakerNotes({
     onStepSlide: (delta) => setActiveSlide(currentIndex + delta),
