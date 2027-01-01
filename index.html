@@ -295,7 +295,9 @@
     <script type="module" src="modules/pwa.js"></script>
     <script type="module">
       import { safeParse, deriveDeckName } from './modules/utils.js';
-      import { validateSlides } from './modules/validation.js';
+      import { parsePortableDeck } from './modules/deck-portable.js';
+      import { hydrateSlidesLocalAssets } from './modules/local-assets.js';
+      import { serializeDeckPayloadForStorage } from './modules/deck-persistence.js';
       import { initSlideomaticPassport, schedulePassportDeckSync } from './modules/passport-modal.js';
       import { getDeckVaultHash, recordDeckTombstone } from './modules/passport-vault.js';
 
@@ -434,53 +436,43 @@
         const importDeckFile = (file, resetInput = null) => {
           if (!file) return;
           const reader = new FileReader();
-          reader.onload = () => {
-            let parsed;
+          reader.onload = async () => {
+            let parsedDeck;
             try {
-              parsed = JSON.parse(reader.result);
+              parsedDeck = parsePortableDeck(reader.result);
             } catch (error) {
-              showToast('That file is not a valid .sld deck. Try again.', 'error');
+              const msg = error instanceof SyntaxError
+                ? 'That file is not a valid .sld deck. Try again.'
+                : `Deck failed validation: ${error.message}`;
+              showToast(msg, 'error');
               if (resetInput) resetInput.value = '';
               return;
             }
 
-            // Extract slides array from parsed data
-            const slides = Array.isArray(parsed)
-              ? parsed
-              : Array.isArray(parsed?.slides)
-              ? parsed.slides
-              : null;
-
-            if (!slides || slides.length === 0) {
+            const slides = parsedDeck.slides;
+            if (slides.length === 0) {
               showToast('File must contain slides.', 'error');
               if (resetInput) resetInput.value = '';
               return;
             }
 
-            try {
-              validateSlides(slides);
-            } catch (error) {
-              showToast(`Deck failed validation: ${error.message}`, 'error');
-              if (resetInput) resetInput.value = '';
-              return;
-            }
-
-            const theme = parsed && !Array.isArray(parsed) && parsed.theme && typeof parsed.theme === 'object'
-              ? parsed.theme
-              : null;
-
-            // Generate a new deck ID and save to localStorage
+            const theme = parsedDeck.theme;
+            const assetReport = await hydrateSlidesLocalAssets(slides);
             const deckId = generateDeckId();
+            const updatedAt = Date.now();
             const key = buildDeckKey(deckId);
             const payload = {
               version: 1,
-              updatedAt: Date.now(),
+              rev: 1,
+              updatedAt,
               source: `upload:${file.name}`,
               slides,
               meta: {
-                name: parsed?.meta?.name || deriveDeckName(slides),
-                updatedAt: Date.now(),
-                deckId: deckId
+                name: parsedDeck.meta.name || deriveDeckName(slides),
+                ...(parsedDeck.meta.customName ? { customName: true } : {}),
+                ...(parsedDeck.autolinks !== undefined ? { autolinks: parsedDeck.autolinks } : {}),
+                updatedAt,
+                deckId
               }
             };
             if (theme) {
@@ -488,11 +480,19 @@
             }
 
             try {
-              localStorage.setItem(key, JSON.stringify(payload));
-              if (!localStorage.getItem(key)) {
+              const serialized = serializeDeckPayloadForStorage(payload);
+              localStorage.setItem(key, serialized);
+              if (localStorage.getItem(key) !== serialized) {
                 throw new Error('Import verification failed');
               }
-              showToast(`Imported ${slides.length} slides`, 'success');
+              const unresolvedCount =
+                assetReport.unresolvedRemote.length + assetReport.manageFailed.length + assetReport.missing.length;
+              showToast(
+                unresolvedCount > 0
+                  ? `Imported ${slides.length} slides — ${unresolvedCount} remote image${unresolvedCount === 1 ? '' : 's'} linked`
+                  : `Imported ${slides.length} slides`,
+                'success'
+              );
             } catch (error) {
               showToast('Unable to save. Storage may be full.', 'error');
               if (resetInput) resetInput.value = '';
@@ -883,54 +883,44 @@
         pasteModal.setAttribute('inert', '');
       }
 
-      function handlePasteSubmit() {
+      async function handlePasteSubmit() {
         const raw = pasteTextarea?.value?.trim();
         if (!raw) {
           showToast('Paste a deck JSON export first.', 'error');
           return;
         }
-        let parsed;
+        let parsedDeck;
         try {
-          parsed = JSON.parse(raw);
+          parsedDeck = parsePortableDeck(raw);
         } catch (error) {
-          showToast('That is not valid JSON. Try again.', 'error');
+          const msg = error instanceof SyntaxError
+            ? 'That is not valid JSON. Try again.'
+            : `Deck failed validation: ${error.message}`;
+          showToast(msg, 'error');
           return;
         }
-
-        // Extract slides array from parsed data
-        const slides = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed?.slides)
-          ? parsed.slides
-          : null;
-
-        if (!slides || slides.length === 0) {
+        const slides = parsedDeck.slides;
+        if (slides.length === 0) {
           showToast('JSON must contain slides.', 'error');
           return;
         }
 
-        try {
-          validateSlides(slides);
-        } catch (error) {
-          showToast(`Deck failed validation: ${error.message}`, 'error');
-          return;
-        }
-
-        const theme = parsed && !Array.isArray(parsed) && parsed.theme && typeof parsed.theme === 'object'
-          ? parsed.theme
-          : null;
-
-        // Generate a new deck ID and save to localStorage
+        const theme = parsedDeck.theme;
+        const assetReport = await hydrateSlidesLocalAssets(slides);
         const deckId = generateDeckId();
+        const updatedAt = Date.now();
         const payload = {
           version: 1,
-          updatedAt: Date.now(),
+          rev: 1,
+          updatedAt,
           source: 'paste',
           slides,
           meta: {
-            name: deriveDeckName(slides),
-            updatedAt: Date.now(),
-            deckId: deckId
+            name: parsedDeck.meta.name || deriveDeckName(slides),
+            ...(parsedDeck.meta.customName ? { customName: true } : {}),
+            ...(parsedDeck.autolinks !== undefined ? { autolinks: parsedDeck.autolinks } : {}),
+            updatedAt,
+            deckId
           }
         };
         if (theme) {
@@ -938,8 +928,19 @@
         }
 
         try {
-          localStorage.setItem(buildDeckKey(deckId), JSON.stringify(payload));
-          showToast(`Imported ${slides.length} slides`, 'success');
+          const serialized = serializeDeckPayloadForStorage(payload);
+          localStorage.setItem(buildDeckKey(deckId), serialized);
+          if (localStorage.getItem(buildDeckKey(deckId)) !== serialized) {
+            throw new Error('Import verification failed');
+          }
+          const unresolvedCount =
+            assetReport.unresolvedRemote.length + assetReport.manageFailed.length + assetReport.missing.length;
+          showToast(
+            unresolvedCount > 0
+              ? `Imported ${slides.length} slides — ${unresolvedCount} remote image${unresolvedCount === 1 ? '' : 's'} linked`
+              : `Imported ${slides.length} slides`,
+            'success'
+          );
         } catch (error) {
           showToast('Unable to save. Storage may be full.', 'error');
           return;

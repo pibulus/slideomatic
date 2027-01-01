@@ -4,6 +4,7 @@
 
 import { loadLazyImage } from './lazy-images.js';
 import { slides as slidesState } from './state.js';
+import { walkSlideImages } from './slide-frames.js';
 import { deriveDeckName } from './utils.js';
 
 const HTML2CANVAS_SRC = new URL('./vendor/html2canvas.esm.js', import.meta.url).href;
@@ -98,6 +99,142 @@ async function hydrateImages(root) {
       });
     })
   );
+
+  return imgs
+    .filter((img) => !img.complete || img.naturalWidth === 0)
+    .map((img) => ({
+      src: img.currentSrc || img.getAttribute?.('src') || img.dataset?.src || '',
+      alt: img.alt || '',
+    }));
+}
+
+/**
+ * Pure page/image inventory used by PDF preflight and tests. Multi-frame slides
+ * flatten to one visible raster page per frame (`1.1`, `1.2`, ...).
+ */
+export function collectPdfPageImageInventory(slideArray = slidesState) {
+  const pages = [];
+  const list = Array.isArray(slideArray) ? slideArray : [];
+  list.forEach((slide, slideIdx) => {
+    const frameCount = Array.isArray(slide?.frames) && slide.frames.length > 0
+      ? slide.frames.length
+      : 1;
+    const byFrame = Array.from({ length: frameCount }, () => []);
+    walkSlideImages(slide, ({ image, frameIndex, isLegacyGraphData }) => {
+      const idx = Number.isInteger(frameIndex) && frameIndex >= 0 && frameIndex < frameCount
+        ? frameIndex
+        : 0;
+      if (typeof image === 'string') {
+        if (isLegacyGraphData && image) byFrame[idx].push({ src: image, alt: '', missingLocal: false });
+        return;
+      }
+      if (!image || typeof image !== 'object') return;
+      const src = typeof image.src === 'string' ? image.src : '';
+      const missingLocal =
+        image.localAssetMissing === true || src.startsWith('local-asset://');
+      if (!src && !missingLocal) return;
+      byFrame[idx].push({ src, alt: image.alt || '', missingLocal });
+    });
+    byFrame.forEach((images, frameIdx) => {
+      const label = frameCount > 1 ? `${slideIdx + 1}.${frameIdx + 1}` : `${slideIdx + 1}`;
+      pages.push({ label, images });
+    });
+  });
+  return pages;
+}
+
+function checkImageSource(src, timeoutMs = 4000) {
+  if (typeof Image === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve({ ok: true });
+  }
+  if (typeof src !== 'string' || !src) {
+    return Promise.resolve({ ok: false, reason: 'image source is empty' });
+  }
+  if (src.startsWith('local-asset://')) {
+    return Promise.resolve({ ok: false, reason: 'local image was not hydrated' });
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () => finish({ ok: false, reason: 'image load timed out' }),
+      timeoutMs,
+    );
+    if (/^https?:/i.test(src)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      if (!img.naturalWidth || !img.naturalHeight) {
+        finish({ ok: false, reason: 'image decoded empty' });
+        return;
+      }
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = 1;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('No 2D canvas context');
+        context.drawImage(img, 0, 0, 1, 1);
+        context.getImageData(0, 0, 1, 1);
+      } catch {
+        finish({ ok: false, reason: 'cross-origin image cannot be captured' });
+        return;
+      }
+      finish({ ok: true });
+    };
+    img.onerror = () => finish({ ok: false, reason: 'image could not load' });
+    img.src = src;
+  });
+}
+
+export async function preflightPdfImages(slideArray = slidesState) {
+  const inventory = collectPdfPageImageInventory(slideArray);
+  const sourceChecks = new Map();
+  const issues = [];
+  for (const page of inventory) {
+    for (const image of page.images) {
+      if (image.missingLocal) {
+        issues.push({
+          label: page.label,
+          alt: image.alt,
+          src: image.src || 'local-asset://missing',
+          reason: 'local image is missing',
+        });
+        continue;
+      }
+      if (!sourceChecks.has(image.src)) {
+        sourceChecks.set(image.src, checkImageSource(image.src));
+      }
+      const result = await sourceChecks.get(image.src);
+      if (!result.ok) {
+        issues.push({
+          label: page.label,
+          alt: image.alt,
+          src: image.src,
+          reason: result.reason,
+        });
+      }
+    }
+  }
+  return { inventory, issues };
+}
+
+function pdfPreflightError(issues) {
+  const labels = Array.from(new Set(issues.map((issue) => issue.label)));
+  const error = new Error(
+    `PDF preflight found ${issues.length} image issue${issues.length === 1 ? '' : 's'} on page${labels.length === 1 ? '' : 's'} ${labels.join(', ')}.`,
+  );
+  error.code = 'PDF_IMAGE_PREFLIGHT';
+  error.issues = issues;
+  return error;
 }
 
 function prepareClone(node) {
@@ -167,10 +304,15 @@ function buildExportPages(slideEls) {
   return pages;
 }
 
-export async function exportDeckToPdf(filename) {
+export async function exportDeckToPdf(filename, { allowMissingImages = false } = {}) {
   const slideEls = Array.from(document.querySelectorAll('#slides > .slide'));
   if (!slideEls.length) {
     throw new Error('No slides to export');
+  }
+
+  const preflight = await preflightPdfImages(slidesState);
+  if (preflight.issues.length > 0 && !allowMissingImages) {
+    throw pdfPreflightError(preflight.issues);
   }
 
   try {
@@ -205,6 +347,8 @@ export async function exportDeckToPdf(filename) {
   const exportPages = buildExportPages(slideEls);
   let rendered = 0;
   const failedSlides = [];
+  const missingImagePages = [];
+  const unexpectedIssues = [];
 
   try {
     for (let i = 0; i < exportPages.length; i += 1) {
@@ -213,7 +357,21 @@ export async function exportDeckToPdf(filename) {
         prepareClone(node);
         tempHost.appendChild(node);
         try {
-          await hydrateImages(node);
+          const pageImageIssues = await hydrateImages(node);
+          if (pageImageIssues.length > 0) {
+            const entries = pageImageIssues.map((image) => ({
+              label,
+              alt: image.alt,
+              src: image.src,
+              reason: 'image failed during render',
+            }));
+            unexpectedIssues.push(...entries);
+            if (!allowMissingImages) {
+              failedSlides.push(label);
+              continue;
+            }
+            missingImagePages.push({ label, images: pageImageIssues });
+          }
           await new Promise((resolve) => requestAnimationFrame(resolve));
           const canvas = await html2canvas(node, {
             backgroundColor: bgColor,
@@ -252,11 +410,26 @@ export async function exportDeckToPdf(filename) {
     }
   }
 
+  if (unexpectedIssues.length > 0 && !allowMissingImages) {
+    throw pdfPreflightError(unexpectedIssues);
+  }
   if (rendered === 0) {
     throw new Error('PDF export failed: no slides could be rendered.');
   }
 
   const finalName = `${sanitizeFileName(filename || getDeckName())}.pdf`;
+  pdf.setProperties?.({
+    title: filename || getDeckName(),
+    subject: 'Visible frames only — edit, notes and depth data stay in the .sld deck',
+  });
   pdf.save(finalName);
-  return { name: finalName, rendered, total: exportPages.length, failedSlides };
+  return {
+    name: finalName,
+    rendered,
+    total: exportPages.length,
+    failedSlides,
+    missingImagePages,
+    partial: missingImagePages.length > 0 || failedSlides.length > 0,
+    visibleFramesOnly: true,
+  };
 }

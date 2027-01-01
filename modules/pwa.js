@@ -4,7 +4,7 @@ const canRegisterServiceWorker =
 
 if (canRegisterServiceWorker) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((error) => {
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch((error) => {
       console.warn('Slide-o-Matic service worker registration failed:', error);
     });
   });

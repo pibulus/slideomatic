@@ -249,14 +249,29 @@ async function handlePost(event, deps = {}) {
   }
 
   const slidesClone = JSON.parse(JSON.stringify(payload.slides));
+  const rawMeta = payload.meta && typeof payload.meta === 'object' ? payload.meta : {};
+  const rawAutoLinks = Object.prototype.hasOwnProperty.call(payload, 'autolinks')
+    ? payload.autolinks
+    : (Object.prototype.hasOwnProperty.call(rawMeta, 'autolinks') ? rawMeta.autolinks : undefined);
+  let portableAutoLinks;
+  if (rawAutoLinks === true || rawAutoLinks === false) {
+    portableAutoLinks = rawAutoLinks;
+  } else if (Array.isArray(rawAutoLinks)) {
+    portableAutoLinks = JSON.parse(JSON.stringify(rawAutoLinks));
+  }
+  const deckTitle = typeof rawMeta.name === 'string' && rawMeta.name.trim()
+    ? rawMeta.name.trim()
+    : (typeof rawMeta.title === 'string' && rawMeta.title.trim() ? rawMeta.title.trim() : 'Untitled Deck');
   const shareRecord = {
     version: 1,
     slides: slidesClone,
     theme: payload.theme ? JSON.parse(JSON.stringify(payload.theme)) : null,
     meta: {
-      title: payload.meta?.title ?? 'Untitled Deck',
-      createdAt: payload.meta?.createdAt ?? Date.now(),
+      title: deckTitle,
+      createdAt: rawMeta.createdAt ?? Date.now(),
+      ...(typeof rawMeta.customName === 'boolean' ? { customName: rawMeta.customName } : {}),
     },
+    ...(portableAutoLinks !== undefined ? { autolinks: portableAutoLinks } : {}),
   };
 
   if (hasPassportPrivilege) {

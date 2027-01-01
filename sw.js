@@ -39,6 +39,7 @@ const SHELL_ASSETS = [
   '/modules/custom-select.js',
   '/modules/deck-panel.js',
   '/modules/deck-persistence.js',
+  '/modules/deck-portable.js',
   '/modules/dom-refs.js',
   '/modules/drawer-base.js',
   '/modules/edit-drawer.js',
@@ -106,11 +107,59 @@ const SHELL_ASSETS = [
   '/icons/apple-touch-icon.png'
 ];
 
+// Critical boot dependencies: missing any one fails install and keeps the
+// previously working worker + cache active. Lazy PDF vendors and deck/media
+// data are optional for offline boot and may fail without poisoning the shell.
+const CRITICAL_SHELL_ASSETS = SHELL_ASSETS.filter((asset) => {
+  if (asset === '/' || asset.endsWith('.html')) return true;
+  if (asset.startsWith('/css/')) return true;
+  if (asset === '/main.js') return true;
+  if (asset.startsWith('/modules/')) {
+    return !asset.endsWith('/html2canvas.esm.js') && !asset.endsWith('/jspdf.umd.min.js');
+  }
+  if (asset === '/manifest.webmanifest' || asset === '/autolinks.json') return true;
+  return false;
+});
+const OPTIONAL_SHELL_ASSETS = SHELL_ASSETS.filter(
+  (asset) => !CRITICAL_SHELL_ASSETS.includes(asset)
+);
+
+async function fetchFreshAsset(asset) {
+  const response = await fetch(asset, { cache: 'reload' });
+  if (!response || !response.ok) {
+    throw new Error(`Shell asset failed: ${asset} (${response ? response.status : 'network error'})`);
+  }
+  return response;
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE)
-      .then((cache) => Promise.allSettled(SHELL_ASSETS.map((asset) => cache.add(asset))))
-      .then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(SHELL_CACHE);
+      try {
+        await Promise.all(
+          CRITICAL_SHELL_ASSETS.map(async (asset) => {
+            const response = await fetchFreshAsset(asset);
+            await cache.put(asset, response.clone());
+            const stored = await cache.match(asset);
+            if (!stored) throw new Error(`Critical shell asset was not stored: ${asset}`);
+          })
+        );
+        await Promise.allSettled(
+          OPTIONAL_SHELL_ASSETS.map(async (asset) => {
+            const response = await fetchFreshAsset(asset);
+            await cache.put(asset, response.clone());
+          })
+        );
+      } catch (error) {
+        // Leave the known-good active cache untouched and fail this install so
+        // the partial new shell is never promoted.
+        await caches.delete(SHELL_CACHE);
+        throw error;
+      }
+      // Deliberately no skipWaiting(): the next launch takes the verified shell
+      // after old tabs close, so an open editor never sees a mixed release.
+    })()
   );
 });
 
@@ -163,7 +212,7 @@ self.addEventListener('fetch', (event) => {
 });
 
 function isCodeAsset(pathname) {
-  return /\.(?:css|js|mjs|json|webmanifest)$/i.test(pathname);
+  return /\.(?:css|js|mjs|json|webmanifest|sld|som|deck)$/i.test(pathname);
 }
 
 function isMediaAsset(pathname) {
@@ -173,7 +222,7 @@ function isMediaAsset(pathname) {
 async function networkFirst(request, fallbackUrl) {
   const cache = await caches.open(RUNTIME_CACHE);
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { cache: 'no-cache' });
     if (response.ok) {
       cache.put(request, response.clone());
     }

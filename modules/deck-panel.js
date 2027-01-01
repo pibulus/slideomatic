@@ -19,6 +19,13 @@ const DEFAULT_WEIGHT = 500;
 const WEIGHTS = [400, 500, 600];
 
 let initialized = false;
+let pendingTitleCommit = null;
+
+export function flushPendingDeckTitle() {
+  const commit = pendingTitleCommit;
+  pendingTitleCommit = null;
+  if (commit) commit();
+}
 
 function readStoredWeight() {
   try {
@@ -128,9 +135,11 @@ export function initDeckPanel(context = {}) {
         clearTimeout(titleDebounce);
         titleDebounce = null;
       }
+      pendingTitleCommit = null;
       context.onRenameDeck?.(titleInput.value);
     };
     titleInput.addEventListener('input', () => {
+      pendingTitleCommit = commitTitle;
       if (titleDebounce) clearTimeout(titleDebounce);
       titleDebounce = setTimeout(commitTitle, 300);
     });

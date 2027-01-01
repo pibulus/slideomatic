@@ -22,6 +22,7 @@ import {
   isLocalAssetRef,
   localAssetRef,
 } from './local-assets.js';
+import { extractAutoLinksSpec } from './deck-portable.js';
 import { PASSPORT_STORAGE_KEY, PASSPORT_LAST_SYNC_KEY, syncDeckVault } from './passport-vault.js';
 
 let vaultSyncTimer = null;
@@ -114,15 +115,6 @@ export function serializeDeckPayloadForStorage(record) {
       image.src = originalSrc;
     }
   }
-}
-
-function extractAutoLinksSpec(payload) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  if (payload.autolinks !== undefined) return payload.autolinks;
-  if (payload.meta && typeof payload.meta === 'object' && payload.meta.autolinks !== undefined) {
-    return payload.meta.autolinks;
-  }
-  return null;
 }
 
 export async function loadSlides() {
@@ -301,6 +293,12 @@ async function attemptSharedDeckLoad(shareId) {
         continue;
       }
       console.error('Failed to load shared deck', error);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new Error('You are offline — this shared link has not been copied locally yet. Reconnect to open it or use a saved .sld copy.');
+      }
+      if (error instanceof TypeError) {
+        throw new Error('Could not reach that shared link. Check the connection or ask for a fresh link.');
+      }
       if (error?.status === 404) {
         throw new Error('This shared link has expired or could not be found.');
       }
@@ -407,7 +405,8 @@ async function materializeSharedDeck(slideArray, options = {}) {
   const storageKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`;
   const meta = options.meta && typeof options.meta === 'object' ? options.meta : {};
   const explicitName = meta.name || meta.title || '';
-  const autoLinksSpec = options.autolinks !== undefined ? options.autolinks : meta.autolinks;
+  const autoLinksSpec = options.autolinks !== undefined ? options.autolinks : extractAutoLinksSpec(meta);
+  const isCustomName = meta.customName === true || (Boolean(explicitName) && meta.customName !== false);
   const payload = {
     version: 1,
     rev: 1,
@@ -416,8 +415,8 @@ async function materializeSharedDeck(slideArray, options = {}) {
     slides: sharedSlides,
     meta: {
       name: explicitName || deriveDeckName(sharedSlides),
-      ...(explicitName ? { customName: true } : {}),
-      ...(autoLinksSpec !== undefined && autoLinksSpec !== null ? { autolinks: autoLinksSpec } : {}),
+      ...(isCustomName ? { customName: true } : {}),
+      ...(autoLinksSpec !== undefined ? { autolinks: autoLinksSpec } : {}),
       updatedAt,
       deckId,
     },
@@ -759,7 +758,7 @@ export function persistSlides(options = {}) {
     }
     if (autolinks !== undefined) {
       if (autolinks === null || autolinks === false) {
-        delete nextMeta.autolinks;
+        nextMeta.autolinks = false;
       } else {
         nextMeta.autolinks = autolinks;
       }

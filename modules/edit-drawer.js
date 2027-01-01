@@ -72,6 +72,8 @@ let activeThemeListeners = [];
 let autoSaveTimeout = null;
 let jsonAutoSaveTimeout = null;
 let altSaveTimeout = null;
+let pendingAltCommit = null;
+let pendingInvalidDraft = null;
 let moduleImagePicker = null;
 let drawerDictationSession = null;
 let renderedSlideIndex = -1;
@@ -111,6 +113,7 @@ export function cancelPendingEditDrawerWork() {
     clearTimeout(altSaveTimeout);
     altSaveTimeout = null;
   }
+  pendingAltCommit = null;
   renderedSlideIndex = -1;
   renderedFrameIndex = 0;
   renderedSlideRef = null;
@@ -136,11 +139,34 @@ function cleanupFormListeners() {
     clearTimeout(altSaveTimeout);
     altSaveTimeout = null;
   }
+  pendingAltCommit = null;
 }
 
-export function flushPendingEditDrawerWork(context) {
-  closeAddSlidePopover();
-  const hasPending = Boolean(autoSaveTimeout || jsonAutoSaveTimeout || altSaveTimeout);
+export function getPendingEditDraft() {
+  return pendingInvalidDraft ? { ...pendingInvalidDraft } : null;
+}
+
+function runPendingAltCommit() {
+  if (altSaveTimeout) {
+    clearTimeout(altSaveTimeout);
+    altSaveTimeout = null;
+  }
+  const run = pendingAltCommit;
+  pendingAltCommit = null;
+  if (!run) return;
+  try {
+    run();
+  } catch (error) {
+    console.warn('Failed to flush pending image alt edit:', error);
+  }
+}
+
+/**
+ * Commit valid pending drawer edits synchronously without tearing down listeners.
+ * Invalid JSON drafts are retained separately and surfaced as unsaved.
+ */
+export function flushEditDrawerEdits(context) {
+  runPendingAltCommit();
   if (autoSaveTimeout) {
     clearTimeout(autoSaveTimeout);
     autoSaveTimeout = null;
@@ -149,16 +175,46 @@ export function flushPendingEditDrawerWork(context) {
     clearTimeout(jsonAutoSaveTimeout);
     jsonAutoSaveTimeout = null;
   }
-  if (altSaveTimeout) {
-    clearTimeout(altSaveTimeout);
-    altSaveTimeout = null;
+  if (!context) {
+    return { ok: !pendingInvalidDraft, invalidDraft: getPendingEditDraft() };
   }
-  if (hasPending) {
+  const ctx = ensureContext(context);
+  if (!isRenderedSlideStillCurrent(ctx)) {
+    return { ok: !pendingInvalidDraft, invalidDraft: getPendingEditDraft() };
+  }
+  const textarea = document.getElementById('slide-json-editor');
+  if (!(textarea instanceof HTMLTextAreaElement)) {
+    return { ok: !pendingInvalidDraft, invalidDraft: getPendingEditDraft() };
+  }
+  const synced = syncQuickEditToJSON(ctx);
+  const committed = synced
+    ? commitJsonTextareaToSlide(ctx, { silent: true, replaceDom: false })
+    : false;
+  if (!synced || !committed) {
+    pendingInvalidDraft = {
+      slideIndex: renderedSlideIndex,
+      frameIndex: renderedFrameIndex,
+      raw: textarea.value,
+      capturedAt: Date.now(),
+    };
     try {
-      commitJsonTextareaToSlide(context, { silent: true });
-    } catch (error) {
-      console.warn('Failed to flush pending edit on drawer close:', error);
+      ctx.showHudStatus('Draft kept — fix JSON syntax to save these changes', 'warning');
+      setTimeout(() => ctx.hideHudStatus(), 2600);
+    } catch {
+      // HUD unavailable
     }
+    return { ok: false, invalidDraft: getPendingEditDraft() };
+  }
+  pendingInvalidDraft = null;
+  return { ok: true, invalidDraft: null };
+}
+
+export function flushPendingEditDrawerWork(context) {
+  closeAddSlidePopover();
+  try {
+    flushEditDrawerEdits(context);
+  } catch (error) {
+    console.warn('Failed to flush pending edit on drawer close:', error);
   }
   cleanupFormListeners();
 }
@@ -195,21 +251,7 @@ function ensureContext(context) {
 }
 
 function commitCurrentDrawerEdits(ctx) {
-  if (autoSaveTimeout) {
-    clearTimeout(autoSaveTimeout);
-    autoSaveTimeout = null;
-  }
-  if (jsonAutoSaveTimeout) {
-    clearTimeout(jsonAutoSaveTimeout);
-    jsonAutoSaveTimeout = null;
-  }
-  if (altSaveTimeout) {
-    clearTimeout(altSaveTimeout);
-    altSaveTimeout = null;
-  }
-  if (!isRenderedSlideStillCurrent(ctx)) return;
-  syncQuickEditToJSON(ctx);
-  commitJsonTextareaToSlide(ctx, { silent: true, replaceDom: false });
+  flushEditDrawerEdits(ctx);
 }
 
 function setJsonStatus(state, text) {
@@ -717,28 +759,73 @@ function handleFrameAction(ctx, action) {
 
 export async function handleDownloadPdf(context) {
   const ctx = ensureContext(context);
+  const flushResult = flushEditDrawerEdits(ctx);
+  if (flushResult && flushResult.ok === false) {
+    ctx.showHudStatus('Fix JSON syntax before exporting PDF — draft kept', 'warning');
+    setTimeout(() => ctx.hideHudStatus(), 2600);
+    return;
+  }
   const deckPdfBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('deck-pdf-btn'));
   const titleInput = /** @type {HTMLInputElement|null} */ (document.getElementById('deck-title-input'));
   const deckName = (titleInput?.value || deriveDeckName(ctx.getSlides()) || 'slideomatic').trim();
 
   try {
     if (deckPdfBtn) deckPdfBtn.disabled = true;
-    ctx.showHudStatus('Rendering PDF…', 'processing');
-    const result = await exportDeckToPdf(deckName);
-    if (result?.failedSlides?.length) {
+    ctx.showHudStatus('Checking images for PDF…', 'processing');
+    let result;
+    try {
+      result = await exportDeckToPdf(deckName);
+    } catch (error) {
+      if (error?.code !== 'PDF_IMAGE_PREFLIGHT') throw error;
+      const labels = Array.from(new Set(error.issues.map((issue) => issue.label)));
+      const sample = error.issues
+        .slice(0, 3)
+        .map((issue) => `${issue.alt || issue.src}: ${issue.reason}`)
+        .join('\n');
+      const proceed =
+        typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(
+              `${error.issues.length} image${error.issues.length === 1 ? '' : 's'} on page${labels.length === 1 ? '' : 's'} ${labels.join(', ')} failed the PDF preflight:\n${sample}\n\nExport a partial PDF of visible frames without the missing images? Cancel to fix or retry.`,
+            )
+          : false;
+      if (!proceed) {
+        ctx.showHudStatus(
+          `PDF export cancelled — check image${error.issues.length === 1 ? '' : 's'} on page ${labels.join(', ')}`,
+          'warning',
+        );
+        return;
+      }
+      ctx.showHudStatus('Rendering partial PDF…', 'processing');
+      result = await exportDeckToPdf(deckName, { allowMissingImages: true });
+    }
+
+    const skipped = result?.failedSlides || [];
+    const missingLabels = Array.from(
+      new Set((result?.missingImagePages || []).map((entry) => entry.label)),
+    );
+    if (skipped.length || missingLabels.length || result?.partial) {
+      const details = [
+        missingLabels.length ? `missing images on page ${missingLabels.join(', ')}` : '',
+        skipped.length ? `skipped ${skipped.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('; ');
       ctx.showHudStatus(
-        `PDF ready — ${result.rendered}/${result.total} pages (skipped ${result.failedSlides.join(', ')})`,
-        'warning'
+        `PDF ready — visible frames only (${result.rendered}/${result.total} pages${details ? `; ${details}` : ''})`,
+        'warning',
       );
     } else {
-      ctx.showHudStatus(`PDF ready (${result?.rendered || 0} pages)`, 'success');
+      ctx.showHudStatus(
+        `PDF ready — visible frames only (${result?.rendered || 0} pages)`,
+        'success',
+      );
     }
   } catch (error) {
     console.error('PDF export failed:', error);
     ctx.showHudStatus('PDF export hiccup — try again', 'error');
   } finally {
     if (deckPdfBtn) deckPdfBtn.disabled = false;
-    setTimeout(() => ctx.hideHudStatus(), 2400);
+    setTimeout(() => ctx.hideHudStatus(), 3000);
   }
 }
 
@@ -779,7 +866,7 @@ function handleImageFitToggle(context, imageIndex) {
 function handleImageAltUpdate(context, imageIndex, altText) {
   const ctx = ensureContext(context);
   clearTimeout(altSaveTimeout);
-  altSaveTimeout = setTimeout(() => {
+  pendingAltCommit = () => {
     const slides = ctx.getSlides();
     const idx = ctx.getCurrentIndex();
     const currentSlide = slides[idx];
@@ -796,6 +883,10 @@ function handleImageAltUpdate(context, imageIndex, altText) {
       textarea.value = JSON.stringify(prepareSlideForEditing(nextSlide), null, 2);
     }
     ctx.replaceSlideAt(idx, { focus: false, frameIndex: renderedFrameIndex });
+  };
+  altSaveTimeout = setTimeout(() => {
+    altSaveTimeout = null;
+    runPendingAltCommit();
   }, 260);
 }
 

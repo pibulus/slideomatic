@@ -1,6 +1,10 @@
-import { slides } from './state.js';
+import { slides, activeDeckId } from './state.js';
 import { getCurrentTheme } from './theme-manager.js';
 import { downloadDeck } from './slide-actions.js';
+import {
+  createPortableDeck,
+  readStoredDeckPortableMeta,
+} from './deck-portable.js';
 import { deriveDeckName, trapFocus, focusFirstElement } from './utils.js';
 
 let previousFocus = null;
@@ -8,6 +12,7 @@ let keydownHandler = null;
 let statusHideTimer = null;
 let activeShareController = null;
 let openShareModalFn = () => {};
+let flushPendingEditsHook = () => ({ ok: true, invalidDraft: null });
 
 // Cache the most recent generated link for the exact slide+theme+options signature
 let lastShareSignature = '';
@@ -17,7 +22,10 @@ export function openShareModal() {
   openShareModalFn();
 }
 
-export function initShareModal() {
+export function initShareModal(options = {}) {
+  if (typeof options.flushPendingEdits === 'function') {
+    flushPendingEditsHook = options.flushPendingEdits;
+  }
   const shareBtn = document.getElementById('share-deck-btn');
   const shareModal = document.getElementById('share-modal');
   const closeBtn = document.getElementById('share-modal-close');
@@ -120,7 +128,8 @@ export function initShareModal() {
   function computeDeckSignature() {
     const slug = (slugInput?.value || '').trim();
     const pw = (passwordInput?.value || '').trim();
-    return `${JSON.stringify(slides)}|${JSON.stringify(getCurrentTheme() || '')}|${slug}|${pw}`;
+    const storedMeta = readStoredDeckPortableMeta(activeDeckId);
+    return `${JSON.stringify(slides)}|${JSON.stringify(getCurrentTheme() || '')}|${slug}|${pw}|${storedMeta.name}|${storedMeta.customName}|${JSON.stringify(storedMeta.autolinks)}`;
   }
 
   function syncPassportSlugHint() {
@@ -154,6 +163,14 @@ export function initShareModal() {
     document.addEventListener('keydown', keydownHandler);
 
     syncPassportSlugHint();
+
+    const flushResult = flushPendingEditsHook();
+    if (flushResult && flushResult.ok === false) {
+      resetShareModalState();
+      showShareStatus('Fix the slide JSON draft before sharing.', 'error');
+      focusFirstElement(shareModal);
+      return;
+    }
 
     // Reuse cached link if deck & options haven't changed; otherwise generate
     // immediately so tapping Share gives an instant, copied link in one move.
@@ -314,6 +331,10 @@ export function initShareModal() {
   }
 
   async function buildShareUrl() {
+    const flushResult = flushPendingEditsHook();
+    if (flushResult && flushResult.ok === false) {
+      throw new Error('Fix the slide JSON draft before sharing.');
+    }
     if (!Array.isArray(slides) || slides.length === 0) {
       throw new Error('No slides to share.');
     }
@@ -327,13 +348,22 @@ export function initShareModal() {
       passportToken = '';
     }
 
-    const payload = {
+    const storedMeta = readStoredDeckPortableMeta(activeDeckId);
+    const deckName = storedMeta.name || deriveDeckName(slides);
+    const portable = createPortableDeck({
       slides: JSON.parse(JSON.stringify(slides)),
       theme: getCurrentTheme() || undefined,
+      name: deckName,
+      customName: storedMeta.customName,
+      autolinks: storedMeta.autolinks,
+    });
+    const payload = {
+      ...portable,
       ...(customSlug ? { customSlug } : {}),
       ...(passportToken ? { passportToken } : {}),
       meta: {
-        title: deriveDeckName(slides),
+        ...portable.meta,
+        title: deckName,
         createdAt: Date.now(),
         ...(password ? { password } : {}),
       },
@@ -430,10 +460,15 @@ export function initShareModal() {
   async function buildClientShareUrl(payload, fallbackReason = '') {
     const { slides: cleanSlides, strippedCount } = stripDataUrls(payload.slides);
     const clientPayload = {
+      format: payload.format || 'slideomatic/v1',
+      version: payload.version || 1,
       slides: cleanSlides,
       ...(payload.theme ? { theme: payload.theme } : {}),
+      ...(payload.autolinks !== undefined ? { autolinks: payload.autolinks } : {}),
       meta: {
-        title: payload.meta?.title || 'Untitled Deck',
+        name: payload.meta?.name || payload.meta?.title || 'Untitled Deck',
+        title: payload.meta?.title || payload.meta?.name || 'Untitled Deck',
+        customName: Boolean(payload.meta?.customName),
         createdAt: payload.meta?.createdAt || Date.now(),
       },
     };

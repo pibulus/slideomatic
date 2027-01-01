@@ -18,9 +18,14 @@ import {
   setOverviewCursor,
   setActiveDeckId,
   setDeckStorageKey,
+  activeDeckId,
 } from './state.js';
-import { validateSlides } from './validation.js';
 import { persistSlides, generateDeckId } from './deck-persistence.js';
+import {
+  createPortableDeck,
+  parsePortableDeck,
+  readStoredDeckPortableMeta,
+} from './deck-portable.js';
 import { hydrateSlidesLocalAssets, resolvePortableSlides } from './local-assets.js';
 import { clamp, deepClone } from './utils.js';
 import {
@@ -52,6 +57,16 @@ let applyThemeHook = () => {};
 let setCurrentThemeHook = () => {};
 let applyDeckAutoLinksHook = async () => {};
 let onDeckRestoredHook = () => {};
+let flushPendingEditsHook = () => ({ ok: true, invalidDraft: null });
+
+function flushPendingEdits() {
+  try {
+    return flushPendingEditsHook() || { ok: true, invalidDraft: null };
+  } catch (error) {
+    console.warn('Could not flush pending edits before action:', error);
+    return { ok: true, invalidDraft: null };
+  }
+}
 
 // 30-step in-memory Undo/Redo stack
 const MAX_UNDO_STEPS = 30;
@@ -96,6 +111,7 @@ export function undoSlides() {
     setTimeout(hideHudStatusHook, 1200);
     return false;
   }
+  flushPendingEdits();
   cancelPendingEditDrawerWork();
   redoStack.push({
     slides: deepClone(slides),
@@ -119,6 +135,7 @@ export function redoSlides() {
     setTimeout(hideHudStatusHook, 1200);
     return false;
   }
+  flushPendingEdits();
   cancelPendingEditDrawerWork();
   undoStack.push({
     slides: deepClone(slides),
@@ -139,6 +156,7 @@ export function redoSlides() {
 export function registerSlideActionHooks(hooks = {}) {
   if (typeof hooks.showHudStatus === 'function') showHudStatusHook = hooks.showHudStatus;
   if (typeof hooks.hideHudStatus === 'function') hideHudStatusHook = hooks.hideHudStatus;
+  if (typeof hooks.flushPendingEdits === 'function') flushPendingEditsHook = hooks.flushPendingEdits;
   if (typeof hooks.createSlide === 'function') createSlideHook = hooks.createSlide;
   if (typeof hooks.renderEmptyState === 'function') renderEmptyStateHook = hooks.renderEmptyState;
   if (typeof hooks.cleanupSlideAssets === 'function') cleanupSlideAssetsHook = hooks.cleanupSlideAssets;
@@ -202,6 +220,7 @@ export function insertSlideAt(index, slideData, options = {}) {
   if (index < 0) index = 0;
   if (index > slides.length) index = slides.length;
 
+  flushPendingEdits();
   if (recordUndo) {
     pushUndoSnapshot();
   }
@@ -271,6 +290,7 @@ export function removeSlideAt(index, options = {}) {
   const { focus = true, recordUndo = true } = options;
   if (index < 0 || index >= slides.length) return;
 
+  flushPendingEdits();
   if (recordUndo) {
     pushUndoSnapshot();
   }
@@ -412,6 +432,7 @@ export function moveSlide(fromIndex, toIndex) {
     return false;
   }
 
+  flushPendingEdits();
   pushUndoSnapshot();
   moveMapKey(slideScrollPositions, fromIndex, toIndex);
   moveMapKey(slideFramePositions, fromIndex, toIndex);
@@ -467,8 +488,15 @@ export function normalizeDeckFilename(rawName, fallbackName = 'slides') {
 }
 
 export async function downloadDeck(filename) {
+  const flushResult = flushPendingEdits();
+  if (flushResult && flushResult.ok === false) {
+    showHudStatusHook('Fix JSON syntax before exporting — draft kept', 'warning');
+    setTimeout(hideHudStatusHook, 2600);
+    return false;
+  }
   const currentTheme = getCurrentThemeHook();
-  const deckName = deriveDeckNameHook(slides);
+  const storedMeta = readStoredDeckPortableMeta(activeDeckId);
+  const deckName = storedMeta.name || deriveDeckNameHook(slides);
 
   let prepared;
   try {
@@ -499,16 +527,14 @@ export async function downloadDeck(filename) {
     }
   }
 
-  const payload = {
-    format: 'slideomatic/v1',
-    version: 1,
-    meta: {
-      name: deckName,
-      exportedAt: Date.now(),
-    },
-    theme: currentTheme,
+  const payload = createPortableDeck({
     slides: prepared.slides,
-  };
+    theme: currentTheme,
+    name: deckName,
+    customName: storedMeta.customName,
+    autolinks: storedMeta.autolinks,
+    exportedAt: Date.now(),
+  });
 
   const json = JSON.stringify(payload, null, 2);
   // Use octet-stream so Safari/Chrome on macOS never auto-append ".json" onto ".sld"
@@ -546,31 +572,20 @@ export function loadDeckFile(file) {
   const reader = new FileReader();
   reader.onload = async (e) => {
     try {
-      const parsed = JSON.parse(e.target.result);
-      let newSlides = null;
-      let theme = null;
-      let importedName = null;
-      let deckAutoLinks = null;
-
-      if (Array.isArray(parsed)) {
-        newSlides = parsed;
-      } else if (parsed && typeof parsed === 'object') {
-        newSlides = Array.isArray(parsed.slides) ? parsed.slides : null;
-        theme = parsed.theme;
-        importedName = parsed.meta?.name || null;
-        deckAutoLinks = parsed.autolinks !== undefined
-          ? parsed.autolinks
-          : (parsed.meta?.autolinks ?? null);
+      const flushResult = flushPendingEdits();
+      if (flushResult && flushResult.ok === false) {
+        throw new Error('Fix the slide JSON draft before importing another deck.');
       }
+      const parsedDeck = parsePortableDeck(e.target.result);
+      const newSlides = parsedDeck.slides;
+      const theme = parsedDeck.theme;
+      const importedName = parsedDeck.meta.name || null;
+      const importedCustomName = parsedDeck.meta.customName;
+      const deckAutoLinks = parsedDeck.autolinks;
 
-      if (!newSlides) {
-        throw new Error('File must contain an array of slides.');
-      }
-
-      validateSlides(newSlides);
       cancelPendingEditDrawerWork();
       clearUndoHistory();
-      await applyDeckAutoLinksHook(deckAutoLinks);
+      await applyDeckAutoLinksHook(deckAutoLinks ?? null);
       const assetReport = await hydrateSlidesLocalAssets(newSlides);
 
       // Fork a fresh local deck ID so importing a JSON file never overwrites
@@ -592,7 +607,7 @@ export function loadDeckFile(file) {
 
       reloadDeck({ targetIndex: 0, targetFrame: 0 });
       const persisted = persistSlides({
-        customName: importedName || undefined,
+        customName: importedCustomName && importedName ? importedName : undefined,
         autolinks: deckAutoLinks,
       });
 

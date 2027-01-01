@@ -25,13 +25,19 @@ import { initZLayers } from './modules/z-layers.js';
 import { validateSlides } from './modules/validation.js';
 import { showHudStatus, hideHudStatus } from './modules/hud.js';
 import { initRadioDock, setRadioDockHidden } from './modules/radio-dock.js';
-import { initDeckPanel, refreshAiStatus, syncDeckTitleInput } from './modules/deck-panel.js';
+import {
+  initDeckPanel,
+  refreshAiStatus,
+  syncDeckTitleInput,
+  flushPendingDeckTitle,
+} from './modules/deck-panel.js';
 
 import {
   renderEditForm,
   renderDeckThemeControls,
   toggleAddSlidePopover,
   flushPendingEditDrawerWork,
+  flushEditDrawerEdits,
   handleDownloadPdf,
   handleImageFile,
 } from './modules/edit-drawer.js';
@@ -68,6 +74,7 @@ import {
   registerDeckPersistenceHooks,
   serializeDeckPayloadForStorage,
 } from './modules/deck-persistence.js';
+import { readStoredDeckPortableMeta } from './modules/deck-portable.js';
 import { slidesRoot, initDomRefs } from './modules/dom-refs.js';
 import {
   insertSlideAt,
@@ -167,10 +174,19 @@ registerDeckPersistenceHooks({
   requestSharePassword,
 });
 
+function flushPendingEditsBeforeSnapshot() {
+  flushPendingDeckTitle();
+  if (!editDrawerInstance?.isOpen) return { ok: true, invalidDraft: null };
+  return flushEditDrawerEdits(getEditDrawerContext());
+}
+
 registerNavigationHooks({
   getEditDrawerContext,
   renderEditForm,
-  flushEditDrawer: flushPendingEditDrawerWork,
+  flushEditDrawer: (ctx) => {
+    flushPendingDeckTitle();
+    return ctx ? flushEditDrawerEdits(ctx) : { ok: true, invalidDraft: null };
+  },
   toggleSpeakerNotes,
   onSlideChange: (index) => pushSlideHistory(index),
 });
@@ -178,6 +194,7 @@ registerNavigationHooks({
 registerSlideActionHooks({
   showHudStatus,
   hideHudStatus,
+  flushPendingEdits: flushPendingEditsBeforeSnapshot,
   createSlide: (slide, index) => createSlide(slide, index, renderers),
   renderEmptyState,
   cleanupSlideAssets,
@@ -211,7 +228,14 @@ function applySharedThemeFromShare(themeData) {
 window.addEventListener('resize', handleResize);
 document.addEventListener('paste', handleGlobalPaste);
 window.addEventListener('beforeunload', () => {
+  flushPendingEditsBeforeSnapshot();
   flushAssetDeletions();
+});
+window.addEventListener('pagehide', () => {
+  flushPendingEditsBeforeSnapshot();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushPendingEditsBeforeSnapshot();
 });
 
 if (requestedDeck) {
@@ -924,7 +948,7 @@ async function initDeckWithTheme() {
     setActiveSlide,
   });
 
-  initShareModal();
+  initShareModal({ flushPendingEdits: flushPendingEditsBeforeSnapshot });
 
   initSpeakerNotes({
     onStepSlide: (delta) => setActiveSlide(currentIndex + delta),
@@ -972,14 +996,18 @@ function handleInitialIntent() {
 
 function duplicateActiveDeck() {
   if (!Array.isArray(slides) || slides.length === 0) return;
+  const flushed = flushPendingEditsBeforeSnapshot();
+  if (flushed && flushed.ok === false) return;
   const newDeckId = generateDeckId();
   const storageKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(newDeckId)}`;
   const baseName = getCurrentDeckDisplayName();
   const nextName = baseName && baseName !== 'Untitled deck' ? `Copy of ${baseName}` : 'Untitled copy';
   const now = Date.now();
   const currentTheme = getCurrentTheme();
+  const portableMeta = readStoredDeckPortableMeta(activeDeckId);
   const payload = {
     version: 1,
+    rev: 1,
     updatedAt: now,
     source: `duplicate:${activeDeckId || 'current'}`,
     slides: JSON.parse(JSON.stringify(slides)),
@@ -989,6 +1017,7 @@ function duplicateActiveDeck() {
       updatedAt: now,
       deckId: newDeckId,
       starred: false,
+      ...(portableMeta.autolinks !== undefined ? { autolinks: portableMeta.autolinks } : {}),
     },
     ...(currentTheme && typeof currentTheme === 'object' ? { theme: currentTheme } : {}),
   };
