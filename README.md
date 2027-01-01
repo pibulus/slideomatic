@@ -27,10 +27,15 @@ No build step required for local editing. Run checks and tests with:
 npm run check
 npm run lint
 npm test
+npm run smoke
 ```
 
+`npm test` includes the Passport parity `.mjs` suite. Current release gates, environment variable names/ownership, model allowlist, Blob stores and rollback steps live in [`docs/RUNBOOK.md`](./docs/RUNBOOK.md).
+
 ## Deep dive
-- Slide JSON schema, keyboard shortcuts, custom themes, autolinks, and PDF export live in [`docs/GUIDE.md`](./docs/GUIDE.md).
+- Current operator runbook: [`docs/RUNBOOK.md`](./docs/RUNBOOK.md).
+- Slide JSON schema, keyboard shortcuts, custom themes, autolinks, `.sld` backups, and PDF export live in [`docs/GUIDE.md`](./docs/GUIDE.md).
+- Data map (what stays in the browser vs what leaves on Share or AI): [`privacy.html`](./privacy.html).
 
 ## License
 [MIT](LICENSE). Built by [Pablo](https://madebypablo.app) in Melbourne and Bangkok.

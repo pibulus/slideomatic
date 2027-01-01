@@ -1,5 +1,7 @@
 # 🧪 Local Testing Guide
 
+> Dated note (2026-01-02): current commands and release gates live in [`RUNBOOK.md`](./RUNBOOK.md). Under `npm run dev`, Share falls back to a `#data=` fragment link (legacy `?data=` still loads). Use `netlify dev` for hosted `/s/...` links, Blob assets, cleanup and the share lifecycle.
+
 Complete guide to testing all optimizations locally before deploying.
 
 ---
@@ -14,7 +16,7 @@ npm run dev
 netlify dev
 ```
 
-Use `npm run dev` for normal launcher/deck/drawer/PWA testing. Under `npm run dev`, Share falls back to a compressed `?data=` URL. Use `netlify dev` when testing the hosted `/s/...` Share path, Blob asset upload, cleanup, or global asset deduplication.
+Use `npm run dev` for normal launcher/deck/drawer/PWA testing. Under `npm run dev`, Share falls back to a compressed `#data=` fragment URL (legacy `?data=` still loads). Use `netlify dev` when testing the hosted `/s/...` Share path, Blob asset publication, cleanup, or content-hash deduplication.
 
 ## v1 Smoke
 
@@ -43,8 +45,8 @@ Then smoke these in a browser:
 | Feature | Local Support | Notes |
 |---------|---------------|-------|
 | **Image compression** | ✅ Full | Client-side browser-image-compression |
-| **Hosted Share** | ✅ Full with `netlify dev` | HUD Share creates `/s/...` links through Netlify Blobs |
-| **Client-side Share fallback** | ✅ Full | HUD Share creates compressed `?data=` links when functions are unavailable |
+| **Hosted Share** | ✅ Full with `netlify dev` | HUD Share creates `/s/...` links through Netlify Blobs (staged assets, rolling expiry) |
+| **Client-side Share fallback** | ✅ Full | HUD Share creates compressed `#data=` fragment links when functions are unavailable |
 | **Deduplication** | ✅ Full | Local + global across shares |
 | **Re-compression** | ✅ Full | Sharp installed, works locally |
 | **Stats display** | ✅ Full | UI shows all optimization data |

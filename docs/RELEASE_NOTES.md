@@ -1,5 +1,19 @@
 # Slide-o-Matic Release Notes
 
+> Dated snapshots. Current commands, env names, model allowlist and release gates live in [`RUNBOOK.md`](./RUNBOOK.md).
+
+## Unreleased — 2026-01-02
+
+- Local decks use revision-checked saves with conflict forks; damaged saves stay untouched with verified backups/raw download and fresh recovery IDs.
+- Vault sync uses changed-key CAS-style applies, re-merges in-flight edits, forks overlapping local edits ahead of tombstones, and reports partial restores honestly.
+- Images are stored durably in IndexedDB keyed by content hash; ingestion no longer auto-uploads. `.sld` embeds local/managed bytes, shared copies snapshot managed images, and portable export lists unresolved remote links.
+- Passport recovery words no longer go to the public stamp ledger; unavailable paid perks/price are hidden; shelf deletes use verified scoped tombstones when linked; modal traps focus.
+- One portable deck serializer/parser preserves custom names, autolinks including explicit `false`, theme and notes across export/import/paste/share/fallback/duplicate.
+- Synchronous edit-flush barrier before save/export/share/movement/pagehide with invalid drafts retained; PDF preflight + visible-frames-only label; service worker fails install on missing critical shell and skips skipWaiting.
+- Share lifecycle: create-only slugs, staged asset leases + post-commit finalization, content-hash dedupe (no whole-store scans), rolling expiry refresh + asset retry tracking, deduped 60-image limit, acked delete batches, resumable reference-checked cleanup with quarantine.
+- AI spend guard uses atomic weighted UTC ledger reservations, fails closed on accounting outages with an operator stop switch; voice byte cap + retained take download; no ambiguous auto-replays; header-only direct keys and honest disclosures; deck-in-link fallback uses `#data=` fragment; `privacy.html` data map added.
+- Default `npm test` now includes `tests/passport-parity.test.mjs`; current gates: `npm run check`, `npm run lint`, `npm test`, `npm run smoke`.
+
 ## Unreleased — 2026-11-07
 
 - Decks can carry their own theme: `?slides=`, `?url=`, and `?data=` all accept `{ slides, theme }`.

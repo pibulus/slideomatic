@@ -58,7 +58,9 @@ For the repo map, read `docs/ARCHITECTURE.md`; the full docs index is `docs/INDE
 | `npm run dev` | Serves the repo locally using `serve`. Required for JSON fetches. |
 | `npm run check` | Validates `slides.json`, theme files, catalog entries, service worker assets, and SEO portal. |
 | `npm run lint` | Runs ESLint on source files. |
-| `npm test` | Runs Node unit tests for Netlify Functions and Edge Functions. |
+| `npm test` | Runs Node unit tests for Netlify Functions plus `tests/*.test.js` and `tests/passport-parity.test.mjs`. |
+| `npm run smoke` | Headless Chrome desktop + mobile smoke against the public 2-card collection fixture. |
+| `docs/RUNBOOK.md` | Current release gates, env names, model allowlist and rollback. |
 | `deck.html?slides=foo.json&theme=themes/bar.json` | Manual check for alternate slide/theme combos. |
 
 ---
@@ -66,13 +68,13 @@ For the repo map, read `docs/ARCHITECTURE.md`; the full docs index is `docs/INDE
 ## Saving & Exporting
 
 - **Autosave:** Every deck you touch is cached locally under `slideomatic_deck_overrides:*`. Clear these keys in devtools if you want a blank slate.
-- **JSON:** Use **Download JSON** in the Deck drawer, the edit drawer's **Actions**, or the Share modal. JSON exports include slides and the current theme. Load a deck from the **Deck** drawer, the launcher upload, or by pasting JSON on the launcher.
-- **PDF:** Use **Download PDF** inside the edit drawer. The browser renders the current deck to a downloaded PDF using `html2canvas`/`jsPDF`.
-- **Voice & Notes:** With a Gemini key saved in Deck settings (`S`), voice tools generate slides/themes from recordings and mic buttons clean rough speech into text. Voice UI stays hidden until a key is added.
-- **Sharing:** The **Share link** button in the Deck drawer tries to create a short hosted `/s/...` link through Netlify Blobs first, preserving slides, theme, and shareable image assets. If functions are unavailable, it falls back to a compressed client-side `?data=` link. Opening either link creates a local deck copy in that browser. Fallback URL links replace large inline data images with placeholders; use JSON backup for full-fidelity image-heavy decks. Hosted links live 90 days from their last view — any visit refreshes the clock, so links in active use never expire.
-- **PWA:** `manifest.webmanifest`, `sw.js`, and app icons are wired for install on desktop/mobile. The service worker cache version lives at the top of `sw.js` — **bump it on every deploy** (no build step means it's the only cache-buster).
+- **Deck file (`.sld`):** Use **Export .sld** in **Deck settings** (`S` → Share & Files) or the Share modal. `.sld` is a JSON container including slides, theme, title/custom-name flag, autolink rules (including explicit disabled) and notes. Local images live in this browser's IndexedDB and are embedded into the `.sld`; remote links that cannot be embedded are listed before export. Load a deck from **Import `.sld`** in Deck settings, the launcher upload/drag-drop, or by pasting JSON on the launcher.
+- **PDF:** Use **Export PDF** in Deck settings. It renders **visible frames only** (multi-frame slides become `1.1`, `1.2`, … pages); notes and layer/depth controls stay in `.sld`. Missing or uncapturable images trigger a preflight list so you can fix/retry or explicitly export a partial PDF.
+- **AI helpers:** Voice-to-slide, dictation, slide/deck drafting, image search and image/graph generation work with the shared house quota (daily limits) or a personal Gemini API key saved in **Deck settings** (`S`), which bills requests to your own Google quota. Recordings, prompts and selected slide text/images are sent through Slide-o-Matic's Netlify proxy to Google; see `privacy.html`. Long recordings stop before the 2 MB request cap and retain the take for download.
+- **Sharing:** The **Share** button tries to publish a hosted `/s/...` link through Netlify Blobs first, preserving slides, theme, title, autolink rules and image assets. If functions are unavailable, it falls back to a **deck-in-link** URL using the `#data=` fragment (not sent in HTTP requests; anyone with the URL can read the deck). Opening either link creates a local deck copy in that browser, snapshotting managed images into local storage where possible. Deck-in-link fallback omits inline images (count reported) and lists unresolved remote links; use `.sld` for full fidelity. Hosted ordinary links refresh to 90 days from each view (metadata or full view; small slack); permanent links require a server-verified Passport.
+- **PWA:** `manifest.webmanifest`, `sw.js`, and app icons are wired for install on desktop/mobile. Netlify's build stamps `CACHE_VERSION` with the commit hash via `scripts/stamp-sw-version.mjs`; no manual bump is required. Critical shell assets must install before the new worker activates.
 
-Old `?url=`, fallback `?data=`, and hosted `?share=`/`/s/...` parameters still load decks if you need to sideload JSON manually or maintain old links.
+Old `?url=`, legacy `?data=` (fragment `#data=` is now canonical), and hosted `?share=`/`/s/...` parameters still load decks if you need to sideload JSON manually or maintain old links.
 
 ---
 
@@ -108,8 +110,8 @@ Note: `_schema` slides are for hand-maintained JSON files. The app strips them w
 ### Option A – In-deck Edit Drawer (recommended)
 
 1. Open any deck in `deck.html` and press `E` (or click **Edit** in the stage HUD).
-2. Switch between the **Slide** tab (layout, text, media, theme) and the **Deck** tab (`S` — deck-wide typography weight, share, JSON export/import, Gemini key).
-3. Edits autosave to browser `localStorage` (`slideomatic_deck_overrides:*`). Click **Download** in the Deck tab to export a `.sld` / `.json` cartridge.
+2. Switch between the **Slide** tab (layout, text, media, theme) and the **Deck** tab (`S` — deck-wide typography weight, share, `.sld` export/import, Gemini key).
+3. Edits autosave to browser `localStorage` (`slideomatic_deck_overrides:*`) with pending fields flushed before save/share/export/navigation. Use **Export .sld** in the Deck tab (or Share modal) to save a `.sld` JSON cartridge; images are embedded from the local image store.
 
 ### Option B – Manual editing
 
@@ -253,7 +255,7 @@ Edit `theme.json` to swap colors, typography, spacing, shadows, and background t
 - `/?theme=noir` → loads `themes/noir.json`.
 - `/index.html?theme=alternate.json` → loads `alternate.json` from the project root.
 
-A deck can also carry its own palette. Save a deck as `{ "theme": { ... }, "slides": [ ... ] }` and the `?slides=` loader applies that theme automatically — no `?theme=` needed. `?url=` and `?data=` accept the same wrapper. This keeps a pack's look with the deck itself instead of editing the shared `theme.json`.
+A deck can also carry its own palette. Save a deck as `{ "theme": { ... }, "slides": [ ... ] }` and the `?slides=` loader applies that theme automatically — no `?theme=` needed. `?url=` and `#data=` (legacy `?data=`) accept the same wrapper. This keeps a pack's look with the deck itself instead of editing the shared `theme.json`.
 
 | Token | Result |
 | --- | --- |

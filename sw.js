@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   '/index.html',
   '/deck.html',
   '/collections.html',
+  '/privacy.html',
   '/branding/index.html',
   '/manifest.webmanifest',
   '/css/main.css',

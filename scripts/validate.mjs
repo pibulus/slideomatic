@@ -24,6 +24,7 @@ const mandatoryFiles = ['decks/slides.json', 'theme.json', 'robots.txt', 'sitema
 const indexableHtmlPages = [
   { file: 'index.html', canonical: 'https://slideomatic.app/' },
   { file: 'collections.html', canonical: 'https://slideomatic.app/collections' },
+  { file: 'privacy.html', canonical: 'https://slideomatic.app/privacy.html' },
   { file: 'branding/index.html', canonical: 'https://slideomatic.app/branding/' }
 ];
 

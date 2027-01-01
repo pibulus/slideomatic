@@ -328,10 +328,10 @@ export function initShareModal(options = {}) {
     }
     if (result.strippedCount > 0) {
       const plural = result.strippedCount === 1 ? 'image was' : 'images were';
-      details.textContent = `Offline URL link (${result.strippedCount} inline ${plural} omitted). Export a .sld file for a full copy with images.`;
+      details.textContent = `Deck-in-link fallback — ${result.strippedCount} inline ${plural} omitted. Anyone with this URL can read the deck; export a .sld file for a full copy with images.`;
       return;
     }
-    details.textContent = 'Offline URL link ready. Export a .sld file to keep a full archive.';
+    details.textContent = 'Deck-in-link fallback ready. Anyone with this URL can read the deck; export a .sld file to keep a full archive.';
   }
 
   async function buildShareUrl() {
@@ -482,11 +482,13 @@ export function initShareModal(options = {}) {
     const encoded = await compressAndEncode(json);
 
     const url = new URL('/deck.html', window.location.origin);
-    url.searchParams.set('data', encoded);
+    // Fragment transport keeps deck data out of HTTP request lines/logs;
+    // legacy ?data= links still load through the same reader.
+    url.hash = `data=${encoded}`;
 
     // Keep fallback URL links under 12KB so proxies, chat apps, and CDN edges never reject them
     if (url.toString().length > 12_000) {
-      throw new Error('Deck is too large for an offline URL link — export a .sld file instead.');
+      throw new Error('Deck is too large for a deck-in-link share — export a .sld file instead.');
     }
 
     return {

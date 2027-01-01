@@ -1,5 +1,7 @@
 # Slide-o-Matic v1 Launch Audit
 
+> **Historical snapshot (2026-05-30).** This file records the May 2026 v1 launch state and is superseded by the 2027-01-02 launch audit and [`../RUNBOOK.md`](../RUNBOOK.md) for current commands, gates and data flows. Statements below about `?data=` links, `Download JSON`, `gemini-2.5-flash-lite`, PWA cache bumps and launch readiness are historical.
+
 Last updated: 2026-05-30
 
 ## Status

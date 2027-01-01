@@ -1,6 +1,6 @@
 # 🎯 Slideomatic Sharing Optimizations
 
-> **Current state:** The visible Share HUD button now tries the Netlify Blob-backed `/s/...` hosted share path first, then falls back to a compressed client-side `?data=` URL when functions are unavailable. Opening either link creates a local deck copy in the recipient browser. Inline `data:` images are externalized/recompressed in hosted shares where possible and replaced with placeholders only in fallback URL links; use JSON backup for full-fidelity offline copies.
+> **Dated note (2026-01-02):** Current lifecycle, env names and release gates live in [`RUNBOOK.md`](./RUNBOOK.md). The visible Share button publishes hosted `/s/...` links first (staged assets, create-only slugs, rolling expiry, reference-checked cleanup) and falls back to a compressed `#data=` fragment URL (legacy `?data=` still loads) when functions are unavailable. Opening either creates a local deck copy; managed images are snapshotted locally. Local images live in IndexedDB and `.sld` embeds them for full-fidelity backups.
 
 ## Overview
 

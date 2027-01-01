@@ -1,5 +1,7 @@
 # Slide-o-Matic Post-v1 Roadmap
 
+> Dated note (2026-01-02): launch-audit durability/spend/sharing fixes are implemented and verified — see `RUNBOOK.md` for current gates. Items below marked done/completed were closed in the 2027-01-02 pass; remaining ideas are non-blocking follow-ups.
+
 v1 is the shipped baseline. This file is now for non-blocking follow-up ideas, not launch blockers.
 
 ## Highest-Value Follow-Ups
@@ -14,12 +16,12 @@ v1 is the shipped baseline. This file is now for non-blocking follow-up ideas, n
    - Install from `https://slideomatic.app` on iPhone.
    - Open from home screen.
    - Create/edit a blank deck.
-   - Reload, share, export JSON/PDF where supported, and confirm the cached shell feels sane.
+   - Reload, share, export `.sld`/PDF where supported, and confirm the cached shell feels sane.
 
 3. **Share polish**
-   - Consider an optional short-link backend for client-side `?data=` links.
-   - Keep JSON backup as the full-fidelity image-heavy path.
-   - Decide whether legacy Netlify Blob `/s/:slug` shares should stay supported long term.
+   - Done (2026-01-02): deck-in-link fallback uses the `#data=` fragment (legacy `?data=` still loads); hosted `/s/:slug` remains the primary public share lane with rolling expiry, staged assets and reference-checked cleanup.
+   - Done (2026-01-02): local images live in IndexedDB; `.sld` is the full-fidelity JSON backup and embeds local/managed bytes.
+   - Keep locked previews generic and confirm hosted cache/deletion limits in operator docs.
 
 4. **Templates and onboarding**
    - Add a small template picker beyond blank/guide.
@@ -36,7 +38,7 @@ v1 is the shipped baseline. This file is now for non-blocking follow-up ideas, n
 - Optional account-free short-link storage for public sharing.
 - Presenter mode with separate notes view.
 - More graph/chart templates.
-- Offline-first image handling improvements.
+- Offline-first image handling improvements (local IndexedDB image store landed 2026-01-02; shared copy snapshots managed images).
 - Public gallery/collection curation if people actually use the thing.
 
 ## Keep True

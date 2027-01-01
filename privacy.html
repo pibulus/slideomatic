@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>What leaves the browser — Slide-o-Matic</title>
+  <meta name="description" content="A plain-language data map for Slide-o-Matic: what stays in your browser, what leaves when you share or use AI, and who to contact." />
+  <link rel="canonical" href="https://slideomatic.app/privacy.html" />
+  <link rel="alternate" hreflang="en" href="https://slideomatic.app/privacy.html" />
+  <link rel="alternate" hreflang="x-default" href="https://slideomatic.app/privacy.html" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Slide-o-Matic" />
+  <meta property="og:locale" content="en_AU" />
+  <meta property="og:url" content="https://slideomatic.app/privacy.html" />
+  <meta property="og:title" content="What leaves the browser — Slide-o-Matic" />
+  <meta property="og:description" content="What stays local, what leaves when you share or use AI, and who to contact." />
+  <meta property="og:image" content="https://slideomatic.app/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "name": "What leaves the browser — Slide-o-Matic",
+      "url": "https://slideomatic.app/privacy.html",
+      "description": "A plain-language data map for Slide-o-Matic."
+    }
+  </script>
+  <style>
+    :root {
+      --paper: #fffef7;
+      --card: #fbf1e4;
+      --ink: #1e1714;
+      --muted: #5b4a3f;
+      --line: rgba(30, 23, 20, 0.82);
+      --accent: #ff9ff3;
+      --mint: #b8f2e6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.6;
+    }
+    main { max-width: 880px; margin: 0 auto; padding: 40px 20px 64px; }
+    a { color: var(--ink); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+    .back { display: inline-block; margin-bottom: 24px; font-weight: 700; text-decoration: none; }
+    h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.05; margin: 0 0 12px; letter-spacing: -0.03em; }
+    .lede { font-size: 1.15rem; color: var(--muted); margin: 0 0 28px; max-width: 68ch; }
+    section {
+      background: var(--card);
+      border: 3px solid var(--line);
+      border-radius: 22px;
+      padding: 20px 22px;
+      margin: 16px 0;
+      box-shadow: 6px 6px 0 var(--line);
+    }
+    h2 { margin: 0 0 8px; font-size: 1.25rem; }
+    p, li { max-width: 72ch; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin: 6px 0; }
+    .tag {
+      display: inline-block;
+      padding: 2px 9px;
+      border: 2px solid var(--line);
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: var(--mint);
+      margin-bottom: 8px;
+    }
+    footer { margin-top: 28px; color: var(--muted); font-size: 0.95rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="/">← Back to Slide-o-Matic</a>
+    <h1>What leaves the browser</h1>
+    <p class="lede">Slide-o-Matic is local-first: decks, image bytes and preferences stay in this browser until you choose to publish, share or use an online helper. Here is the whole data map in plain language.</p>
+
+    <section>
+      <span class="tag">Stays on this device</span>
+      <h2>Local by default</h2>
+      <ul>
+        <li>Saved decks, themes, deck-level link rules and preferences live in this browser's local storage.</li>
+        <li>Images you add are compressed locally and stored in this browser's IndexedDB image store keyed by content hash. Adding, editing or exporting a deck does not upload those images.</li>
+        <li>A personal Gemini API key, if you save one, lives in this browser's local storage and is removed when you press Clear Key.</li>
+        <li>Without a linked Passport, nothing syncs to a Vault.</li>
+      </ul>
+    </section>
+
+    <section>
+      <span class="tag">Only when you press Share</span>
+      <h2>Hosted links and Deck-in-link fallback</h2>
+      <ul>
+        <li><strong>Hosted share links:</strong> the deck slides, title, theme and image assets you share are sent to Slide-o-Matic's Netlify Functions and stored in Netlify Blobs. Anyone with the link can read it unless you set a passphrase. Ordinary links are intended to stay active for 90 days after each view; a permanent link requires a server-verified Passport credential. Image assets are served with a one-year immutable cache header. Delete or expiry of the stored copy does not recall copies already cached or saved by recipients.</li>
+        <li><strong>Deck-in-link fallback:</strong> when hosting is unavailable, the whole deck is compressed into the URL fragment after <code>#</code>. Fragments are normally not sent in HTTP requests, but anyone with the URL (or access to browser history) can read the deck. Inline images are omitted from this fallback; export a <code>.sld</code> file for a full editable backup.</li>
+        <li><strong>PDF export</strong> renders visible frames only in this browser; speaker notes, layer depth controls and edit data remain in the <code>.sld</code> deck file.</li>
+      </ul>
+    </section>
+
+    <section>
+      <span class="tag">Only when you use an AI helper</span>
+      <h2>Drafting, voice, dictation, image search and artwork</h2>
+      <ul>
+        <li><strong>Slide drafting, voice-to-slide and dictation:</strong> recording audio, typed prompts and the selected slide context you provide are sent through Slide-o-Matic's Netlify Function proxy to Google's Gemini API for processing. Long takes are capped before the proxy's 2 MB request limit. Processor retention follows Google's terms; avoid describing private material as "not stored anywhere".</li>
+        <li><strong>Image generation and graph artwork:</strong> prompts and selected slide text are sent through the proxy to Google Gemini image models.</li>
+        <li><strong>Stock photo search:</strong> your search query is sent through the Netlify Function to the enabled stock providers (Pexels and/or Unsplash), and the chosen photo is fetched to this browser.</li>
+        <li><strong>Your own key:</strong> if you saved a personal Gemini key, the proxy uses that key for your requests instead of the shared house key, so Google quotas/charges apply to your account. A deliberately configured static host may send requests directly to Google with the key in the <code>x-goog-api-key</code> header; ambiguous network failures are never retried automatically.</li>
+        <li><strong>House quota:</strong> without a personal key, everyday API helpers use a shared house quota with daily limits. Requests may be logged by hosting/provider infrastructure for reliability and abuse prevention; no specific retention window is promised.</li>
+      </ul>
+    </section>
+
+    <section>
+      <span class="tag">Optional sync</span>
+      <h2>Passport / Deck Vault</h2>
+      <p>Linking a 4-word Passport passkey enables encrypted Deck Vault sync: eligible saved decks are encrypted in this browser and synced to <code>vault.talktype.app</code>. Recovery words stay local to the pairing UI and are never sent to the public stamp ledger. Unlinking removes the local link state and stored capability hints; decks already on another device remain there.</p>
+    </section>
+
+    <section>
+      <span class="tag">Page furniture</span>
+      <h2>Counters, fonts and contact</h2>
+      <ul>
+        <li>The launcher, deck and collections pages load a lightweight page-hit counter script from <code>hits.madebypablo.app</code> and the deck page loads Google Fonts. Those requests reveal standard network information (such as IP address and user agent) to those hosts.</li>
+        <li>No account, checkout or advertising tracker is required for core use.</li>
+        <li>Questions, corrections or deletion requests: <a href="mailto:pibulus@gmail.com">pibulus@gmail.com</a>. Slide-o-Matic is provided as-is under the MIT licence; this page is a practical data map, not a promise of a particular legal regime.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <p><a href="/">Launch Slide-o-Matic</a> · <a href="/collections">Deck collections</a> · Made by Pablo in Melbourne.</p>
+    </footer>
+  </main>
+</body>
+</html>
