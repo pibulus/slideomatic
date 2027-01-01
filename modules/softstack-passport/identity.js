@@ -4530,13 +4530,12 @@ export function maskPassphrase(phrase) {
  */
 export function parseFourWordPasskey(input) {
   if (typeof input !== "string") return null;
-  const trimmed = input.trim();
-  if (!trimmed) return null;
+  if (!input.trim()) return null;
 
-  const parts = trimmed
-    .toLowerCase()
-    .split(/[\s_-]+/)
-    .filter(Boolean);
+  // Normalize through the same forgiving path as normalizePassphrase so
+  // uppercase, spaces, underscores, NBSP and Unicode dashes all resolve to
+  // one canonical 4-word phrase everywhere (card seed, identity, validation).
+  const parts = normalizePassphrase(input).split("-").filter(Boolean);
   if (parts.length !== PASSPHRASE_WORD_COUNT) return null;
   if (!parts.every((word) => WORD_SET.has(word))) return null;
 

@@ -113,7 +113,7 @@ function buildMintedMeta({ isPreview, termLabel, statusLabel }) {
  * @param {string} [options.qrImageUrl]    Data-URI QR image for the BACK face (ignored on preview)
  * @param {string} [options.termLabel]     Minted term stamp (e.g. "FOREVER", "GOOD TIL DEC 2027")
  * @param {string} [options.statusLabel]   Minted status micro-stamp (e.g. "LINKED · 2 DEVICES", "THIS DEVICE")
- * @param {string[]} [options.stamps]      Earned app stamp slugs for the back face
+ * @param {string[]} [options.stamps]      Confirmed earned app stamp slugs for the back face (own-app stamp is never inferred from appSlug; pass it explicitly when earned)
  * @param {boolean} [options.flipped]      Initial flip state (always false on preview)
  * @param {boolean} [options.copied]       Transient copied badge state
  * @param {boolean} [options.squishing]    Transient tap-squish animation state
@@ -232,7 +232,9 @@ export function renderMembershipCard({
 	// Preview is strictly front-only: ZERO QR, ZERO flip button, ZERO key material.
 	if (isPreview) return front;
 
-	const earnedStamps = normalizeStamps(stamps, appSlug || appName);
+	// Earned-only law: render ONLY confirmed stamps. Never infer the active app's
+	// stamp from appSlug/appName — an empty list must stay empty.
+	const earnedStamps = normalizeStamps(stamps);
 	const stampsMarkup = renderVisaStamps(earnedStamps);
 	const emptyStamps = `<span class="passport-back-empty-stamps">Stamps land here as the Passport travels.</span>`;
 	const backHiddenAttrs = isFlipped
