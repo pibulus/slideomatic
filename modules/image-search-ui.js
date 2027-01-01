@@ -121,9 +121,18 @@ async function runSearch(query) {
   isLoading = true;
 
   try {
+    let passportToken = '';
+    try {
+      passportToken = (localStorage.getItem('softstack_passport_token') || '').trim();
+    } catch {
+      passportToken = '';
+    }
     const res = await fetch(SEARCH_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(passportToken ? { Authorization: `Bearer ${passportToken}` } : {}),
+      },
       body: JSON.stringify({ query, page: 1 }),
     });
     const data = await res.json().catch(() => null);

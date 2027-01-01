@@ -297,7 +297,7 @@
       import { safeParse, deriveDeckName } from './modules/utils.js';
       import { validateSlides } from './modules/validation.js';
       import { initSlideomaticPassport, schedulePassportDeckSync } from './modules/passport-modal.js';
-      import { recordDeckTombstone } from './modules/passport-vault.js';
+      import { getDeckVaultHash, recordDeckTombstone } from './modules/passport-vault.js';
 
       const DECK_STORAGE_PREFIX = 'slideomatic_deck_overrides:';
       const LAST_DECK_KEY = 'slideomatic:last-deck';
@@ -752,19 +752,41 @@
         }
       }
 
-      function deleteDeck(deck) {
+      function readLinkedPassportPhrase() {
+        try {
+          const raw = localStorage.getItem('slideomatic:passport');
+          const parsed = raw ? JSON.parse(raw) : null;
+          return String(parsed?.phrase || '').trim();
+        } catch {
+          return '';
+        }
+      }
+
+      async function deleteDeck(deck) {
         if (!deck) return;
-        const confirmed = window.confirm(`Delete "${deck.name}" from this device?`);
+        const phrase = readLinkedPassportPhrase();
+        const confirmed = window.confirm(
+          phrase
+            ? `Delete "${deck.name}" from this device and synced devices?`
+            : `Delete "${deck.name}" from this device?`
+        );
         if (!confirmed) return;
         try {
+          if (phrase) {
+            const vaultHash = await getDeckVaultHash(phrase);
+            const recorded = recordDeckTombstone(deck.id, Date.now(), localStorage, vaultHash);
+            if (!recorded) {
+              showToast('Could not record the synced deletion — deck kept', 'error');
+              return;
+            }
+          }
           localStorage.removeItem(buildDeckKey(deck.id));
           if (getLastDeckId() === deck.id) {
             localStorage.removeItem(LAST_DECK_KEY);
           }
-          recordDeckTombstone(deck.id);
           schedulePassportDeckSync();
           renderDeckShelf();
-          showToast('Deck deleted', 'success');
+          showToast(phrase ? 'Deck deleted from synced devices' : 'Deck deleted', 'success');
         } catch (error) {
           showToast('Unable to delete deck', 'error');
         }

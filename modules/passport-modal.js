@@ -29,6 +29,7 @@ import {
   readLocalDecksSnapshot,
   syncDeckVault,
 } from './passport-vault.js';
+import { trapFocus, getFocusableElements } from './utils.js';
 
 function extractPasskeyCandidate(raw) {
   const trimmed = String(raw || '').trim();
@@ -54,10 +55,14 @@ function extractPasskeyCandidate(raw) {
   return trimmed;
 }
 
+const PASSPORT_SYNC_STATE_KEY = 'slideomatic:passport-sync-state';
+const PASSPORT_TOKEN_STORAGE_KEY = 'softstack_passport_token';
+
 let modalEl = null;
 let cardStageEl = null;
 let cardController = null;
 let previousFocus = null;
+let inertedBackground = [];
 let isSyncing = false;
 let lastSyncError = '';
 let lastSyncedAt = readLastSyncedAt();
@@ -116,10 +121,56 @@ function saveStoredPhrase(phrase) {
     } else {
       localStorage.removeItem(PASSPORT_STORAGE_KEY);
       localStorage.removeItem(PASSPORT_LAST_SYNC_KEY);
+      localStorage.removeItem(PASSPORT_SYNC_STATE_KEY);
     }
   } catch {
     // ignore storage errors
   }
+}
+
+function readSyncState() {
+  try {
+    const raw = localStorage.getItem(PASSPORT_SYNC_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && ['verified', 'pending', 'incomplete'].includes(parsed.status)) {
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveSyncState(status, extra = {}) {
+  try {
+    if (!status) {
+      localStorage.removeItem(PASSPORT_SYNC_STATE_KEY);
+      return;
+    }
+    localStorage.setItem(
+      PASSPORT_SYNC_STATE_KEY,
+      JSON.stringify({ status, at: new Date().toISOString(), ...extra }),
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function clearPassportCapabilityState() {
+  try {
+    localStorage.removeItem(PASSPORT_TOKEN_STORAGE_KEY);
+    localStorage.removeItem('slideomatic:passport-capabilities');
+  } catch {
+    // ignore
+  }
+}
+
+function getPassportLinkState() {
+  if (!readStoredPhrase()) return 'unlinked';
+  const stored = readSyncState();
+  if (stored?.status) return stored.status;
+  return lastSyncedAt ? 'verified' : 'pending';
 }
 
 function readLastSyncedAt() {
@@ -160,8 +211,10 @@ function readFragmentPhrase() {
 }
 
 function formatMintedSyncLabel() {
-  if (lastSyncError) return 'SYNC RETRY';
   if (isSyncing) return 'SYNCING…';
+  const linkState = getPassportLinkState();
+  if (lastSyncError || linkState === 'incomplete') return 'SYNC INCOMPLETE';
+  if (linkState === 'pending') return 'LINKED — SYNC PENDING';
   if (lastSyncedAt) {
     const diffSec = Math.max(0, Math.round((Date.now() - new Date(lastSyncedAt).getTime()) / 1000));
     if (diffSec < 15) return 'SYNCED NOW';
@@ -178,10 +231,19 @@ function formatMintedSyncLabel() {
 
 function updateTriggerButtons() {
   const phrase = readStoredPhrase();
+  const linkState = getPassportLinkState();
   document.querySelectorAll('[data-passport-open]').forEach((btn) => {
     btn.classList.toggle('is-passport-linked', Boolean(phrase));
     if (btn.hasAttribute('data-passport-badge')) {
-      btn.textContent = phrase ? 'Passport · synced' : 'Passport sync';
+      if (!phrase) {
+        btn.textContent = 'Passport sync';
+      } else if (linkState === 'verified') {
+        btn.textContent = 'Passport · synced';
+      } else if (linkState === 'incomplete') {
+        btn.textContent = 'Passport · incomplete';
+      } else {
+        btn.textContent = 'Passport · pending';
+      }
     }
   });
 }
@@ -323,12 +385,11 @@ export async function runPassportSync({ quiet = false } = {}) {
     if (result?.synced === false) {
       // Partial or failed local restore: never stamp a success time or pretend
       // every deck arrived. Surface what is incomplete and keep the error visible.
-      if (!quiet) {
-        const missing = Array.isArray(result.failed) ? result.failed.length : 0;
-        lastSyncError = missing
-          ? `Vault sync incomplete — ${missing} deck${missing === 1 ? '' : 's'} could not be saved locally.`
-          : 'Vault sync incomplete — some decks could not be saved locally.';
-      }
+      const missing = Array.isArray(result.failed) ? result.failed.length : 0;
+      lastSyncError = missing
+        ? `Vault sync incomplete — ${missing} deck${missing === 1 ? '' : 's'} could not be saved locally.`
+        : 'Vault sync incomplete — some decks could not be saved locally.';
+      saveSyncState('incomplete', { failed: missing });
       if (result.receivedRemoteUpdates) {
         window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
         if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
@@ -336,19 +397,24 @@ export async function runPassportSync({ quiet = false } = {}) {
       return result;
     }
     saveLastSyncedAt(new Date().toISOString());
+    saveSyncState('verified');
     if (result.receivedRemoteUpdates) {
       window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
       if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
     }
     return result;
   } catch (err) {
-    if (syncGen === gen && !quiet) {
-      lastSyncError = err instanceof Error ? err.message : 'Vault unreachable right now.';
+    if (syncGen === gen) {
+      saveSyncState('incomplete', { reason: 'network' });
+      if (!quiet) {
+        lastSyncError = err instanceof Error ? err.message : 'Vault unreachable right now.';
+      }
     }
     return null;
   } finally {
     isSyncing = false;
-    renderModalBody();
+    updateTriggerButtons();
+    if (modalEl) renderModalBody();
   }
 }
 
@@ -377,16 +443,14 @@ function ensureModalDom() {
       <div class="som-passport-modal__head">
         <h2 class="som-passport-modal__title" id="som-passport-title">Slide-o-matic Passport</h2>
         <ul class="som-passport-modal__perks" id="som-passport-perks">
-          <li>Sync Saved Decks across devices</li>
-          <li>Permanent share links &amp; custom slugs</li>
-          <li>Voice-to-slide &amp; custom theme tools</li>
+          <li>Encrypted Deck Vault sync across devices with one 4-word passkey</li>
         </ul>
       </div>
       <div class="som-passport-modal__stage" id="som-passport-stage"></div>
 
       <div class="som-passport-modal__panel" id="som-passport-unlinked">
-        <p class="som-pass-soon">Checkout opens soon</p>
-        <p class="som-pass-price">A$29 one-year pass &middot; never auto-renews</p>
+        <p class="som-pass-soon">Deck Vault sync only</p>
+        <p class="som-pass-price">A 4-word passkey links encrypted deck sync in this browser. Paid Passport perks and checkout are not available here yet.</p>
         <button type="button" class="som-pass-link-btn som-pass-redeem-btn" id="som-passport-link-toggle">
           I have a passkey
         </button>
@@ -504,6 +568,8 @@ function ensureModalDom() {
     syncGen += 1;
     clearLegacyTombstones();
     saveStoredPhrase(parsed.phrase);
+    saveLastSyncedAt('');
+    saveSyncState('pending');
     cachedQrPhrase = '';
     cachedQrUrl = '';
     lastSyncError = '';
@@ -607,6 +673,7 @@ function ensureModalDom() {
         throw new Error('Could not finish syncing decks under the new Passport.');
       }
       saveLastSyncedAt(new Date().toISOString());
+      saveSyncState('verified');
       if (result.receivedRemoteUpdates) {
         window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
         if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
@@ -627,6 +694,7 @@ function ensureModalDom() {
         } catch {
           saveStoredPhrase(oldPhrase);
         }
+        saveSyncState('pending');
         cachedQrPhrase = '';
         cachedQrUrl = '';
         lastSyncNotice = prevNotice;
@@ -666,6 +734,9 @@ function ensureModalDom() {
     syncGen += 1;
     clearLegacyTombstones();
     saveStoredPhrase('');
+    saveLastSyncedAt('');
+    saveSyncState(null);
+    clearPassportCapabilityState();
     cachedQrPhrase = '';
     cachedQrUrl = '';
     lastSyncError = '';
@@ -676,13 +747,60 @@ function ensureModalDom() {
     renderModalBody();
   });
 
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && modalEl && modalEl.classList.contains('is-open')) {
-      closePassportModal();
-    }
-  });
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!modalEl || !modalEl.classList.contains('is-open')) return;
+      const dialog = modalEl.querySelector('.som-passport-modal__dialog');
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closePassportModal();
+        return;
+      }
+      if (e.key === 'Tab') {
+        if (!dialog) return;
+        const focusable = getFocusableElements(dialog);
+        const active = document.activeElement;
+        if (!focusable.length) {
+          e.preventDefault();
+          dialog.focus({ preventScroll: true });
+          return;
+        }
+        if (!dialog.contains(active) || active === dialog) {
+          e.preventDefault();
+          const target = e.shiftKey ? focusable[focusable.length - 1] : focusable[0];
+          target.focus({ preventScroll: true });
+          return;
+        }
+        trapFocus(e, dialog);
+        return;
+      }
+      // Modal owns the keyboard: suspend deck shortcuts while it is open.
+      e.stopPropagation();
+    },
+    true,
+  );
 
   return modalEl;
+}
+
+function setBackgroundInert(shouldInert) {
+  if (typeof document === 'undefined' || !document.body) return;
+  if (shouldInert) {
+    inertedBackground = [];
+    for (const el of Array.from(document.body.children)) {
+      if (el === modalEl) continue;
+      const tag = el.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'TEMPLATE') continue;
+      if (el.hasAttribute('inert')) continue;
+      el.setAttribute('inert', '');
+      inertedBackground.push(el);
+    }
+  } else {
+    for (const el of inertedBackground) el.removeAttribute('inert');
+    inertedBackground = [];
+  }
 }
 
 export function openPassportModal() {
@@ -691,6 +809,7 @@ export function openPassportModal() {
   confirmUnlink = false;
   showUnifyDrawer = false;
   lastSyncNotice = '';
+  setBackgroundInert(true);
   modalEl.removeAttribute('inert');
   modalEl.setAttribute('aria-hidden', 'false');
   modalEl.classList.add('is-open');
@@ -702,13 +821,14 @@ export function openPassportModal() {
 
 export function closePassportModal() {
   if (!modalEl) return;
+  setBackgroundInert(false);
+  if (previousFocus && typeof previousFocus.focus === 'function') {
+    previousFocus.focus({ preventScroll: true });
+    previousFocus = null;
+  }
   modalEl.classList.remove('is-open');
   modalEl.setAttribute('aria-hidden', 'true');
   modalEl.setAttribute('inert', '');
-  if (previousFocus) {
-    previousFocus.focus();
-    previousFocus = null;
-  }
 }
 
 export function initSlideomaticPassport({ onDecksChanged } = {}) {

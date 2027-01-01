@@ -124,21 +124,14 @@ export function initShareModal() {
   }
 
   function syncPassportSlugHint() {
-    let hasPassport = false;
-    try {
-      hasPassport = Boolean((localStorage.getItem('softstack_passport_token') || '').trim());
-    } catch {
-      hasPassport = false;
-    }
     const slugField = document.getElementById('share-slug-field');
-    if (slugField) {
-      slugField.dataset.passport = hasPassport ? 'true' : 'false';
-      const hint = document.getElementById('share-slug-hint');
-      if (hint) {
-        hint.textContent = hasPassport
-          ? 'Passport active — custom slug & permanent link unlocked'
-          : '3–40 letters, numbers, hyphens (Passport)';
-      }
+    if (!slugField) return;
+    // A stored hint is not proof of a server-verified Passport capability.
+    // Privileges are confirmed by the share service when a link is created.
+    slugField.dataset.passport = 'false';
+    const hint = document.getElementById('share-slug-hint');
+    if (hint) {
+      hint.textContent = '3–40 letters, numbers, hyphens (Passport eligibility is checked when creating the link)';
     }
   }
 

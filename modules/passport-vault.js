@@ -281,7 +281,7 @@ export function recordDeckTombstone(
   storage = globalThis.localStorage,
   vaultHash = '',
 ) {
-  if (!deckId || !storage) return;
+  if (!deckId || !storage || !Number.isFinite(deletedAt) || deletedAt <= 0) return false;
   try {
     const key = tombstonesKeyFor(vaultHash);
     const raw = storage.getItem(key);
@@ -292,9 +292,12 @@ export function recordDeckTombstone(
       .filter(([, ts]) => typeof ts === 'number' && ts > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, MAX_TOMBSTONES);
-    storage.setItem(key, JSON.stringify(Object.fromEntries(entries)));
+    const serialized = JSON.stringify(Object.fromEntries(entries));
+    storage.setItem(key, serialized);
+    if (storage.getItem(key) !== serialized) return false;
+    return true;
   } catch {
-    // ignore storage errors
+    return false;
   }
 }
 
