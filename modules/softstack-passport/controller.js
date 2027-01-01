@@ -22,11 +22,8 @@ const SQUISH_DURATION_MS = 370;
 const COPY_FLASH_MS = 2200;
 const SHUFFLE_MODULO = 50;
 
-const DEFAULT_STAMPBOOK_URL =
-	"https://passport-stamps.pibulus.workers.dev/v1/public/stamps";
 const FLEET_STAMPBOOK_HOST_RE =
 	/(?:^|\.)(?:talktype|ziplist|daysay|drshrink|qrbuddy|promapper|slideomatic|madebypablo)\.app$|(?:^|\.)quickcat\.club$|^passport-stamps\.pibulus\.workers\.dev$/i;
-const PUBLIC_SELF_STAMP_APPS = new Set(["daysay", "slideomatic", "arcade"]);
 const STAMPBOOK_PBKDF2_ITERATIONS = 100_000;
 const STAMPBOOK_SALT = "softstack-stampbook-v2:";
 const STAMPBOOK_TTL_MS = 5 * 60 * 1000;
@@ -57,21 +54,27 @@ function isAllowedStampBookUrl(raw) {
 	}
 }
 
+function isPublicPhraseLedgerUrl(raw) {
+	// The unauthenticated public stamp bridge previously accepted plaintext
+	// recovery phrases. Keep recovery words local: this controller never sends
+	// phrases to it until a separate scoped authorization credential exists.
+	try {
+		const parsed = new URL(raw);
+		return parsed.pathname.replace(/\/+$/, "").endsWith("/v1/public/stamps");
+	} catch {
+		return false;
+	}
+}
+
 function resolveStampBookUrl(props) {
 	if (props.disableStampBook) return "";
 	if (typeof props.stampBookUrl === "string" && props.stampBookUrl.trim()) {
 		const custom = props.stampBookUrl.trim().replace(/\/+$/, "");
+		if (isPublicPhraseLedgerUrl(custom)) return "";
 		return isAllowedStampBookUrl(custom) ? custom : "";
 	}
-	if (
-		typeof window === "undefined" ||
-		typeof fetch !== "function" ||
-		!window.location ||
-		!FLEET_STAMPBOOK_HOST_RE.test(window.location.hostname || "")
-	) {
-		return "";
-	}
-	return DEFAULT_STAMPBOOK_URL;
+	// Default public-ledger sync is disabled: no implicit phrase-bearing calls.
+	return "";
 }
 
 async function stampBookKeyFor(phrase) {
@@ -274,11 +277,10 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		const seq = stampReqSeq;
 		if (destroyed || props.isPreview || isStampBookDisabled()) return;
 		const baseUrl = resolveStampBookUrl(props);
-		if (!baseUrl) return;
+		if (!baseUrl || isPublicPhraseLedgerUrl(baseUrl)) return;
 		const parsed = parseFourWordPasskey(props.identity?.phrase || "");
 		if (!parsed) return;
 		const appSlug = String(props.appSlug || "").trim().toLowerCase();
-		const isEdgePublicLedger = baseUrl.endsWith("/v1/public/stamps");
 		const initialPropStamps = Array.isArray(props.stamps)
 			? props.stamps
 					.map((s) => (typeof s === "string" ? s.trim().toLowerCase() : ""))
@@ -290,15 +292,13 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		initialPropStamps.sort();
 		let timeoutId = null;
 		try {
-			const key = isEdgePublicLedger
-				? cardSeedFor(parsed.phrase)
-				: await stampBookKeyFor(parsed.phrase);
+			const key = await stampBookKeyFor(parsed.phrase);
 			if (!key || destroyed || seq !== stampReqSeq || props.isPreview || isStampBookDisabled()) {
 				return;
 			}
 			const cached = readCachedStamps(key);
 			if (cached.length) applySyncedStamps(cached, key);
-			const syncToken = `${baseUrl}|${key}|${isEdgePublicLedger ? appSlug : initialPropStamps.join(",")}`;
+			const syncToken = `${baseUrl}|${key}|${initialPropStamps.join(",")}`;
 			const syncedAt = STAMPBOOK_SYNCED_AT.get(syncToken) || 0;
 			if (syncedAt && Date.now() - syncedAt < STAMPBOOK_TTL_MS) return;
 			const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
@@ -306,27 +306,13 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 			if (abortCtrl) {
 				timeoutId = setTimeout(() => abortCtrl.abort(), STAMPBOOK_TIMEOUT_MS);
 			}
-			let res;
-			if (isEdgePublicLedger) {
-				const publicApp = PUBLIC_SELF_STAMP_APPS.has(appSlug) ? appSlug : "";
-				res = await fetch(baseUrl, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						phrase: parsed.phrase,
-						...(publicApp ? { app: publicApp } : {}),
-					}),
-					signal: abortCtrl ? abortCtrl.signal : undefined,
-				});
-			} else {
-				const hasWrite = initialPropStamps.length > 0;
-				res = await fetch(`${baseUrl}/${key}`, {
-					method: hasWrite ? "POST" : "GET",
-					headers: hasWrite ? { "Content-Type": "application/json" } : undefined,
-					body: hasWrite ? JSON.stringify({ apps: initialPropStamps }) : undefined,
-					signal: abortCtrl ? abortCtrl.signal : undefined,
-				});
-			}
+			const hasWrite = initialPropStamps.length > 0;
+			const res = await fetch(`${baseUrl}/${key}`, {
+				method: hasWrite ? "POST" : "GET",
+				headers: hasWrite ? { "Content-Type": "application/json" } : undefined,
+				body: hasWrite ? JSON.stringify({ apps: initialPropStamps }) : undefined,
+				signal: abortCtrl ? abortCtrl.signal : undefined,
+			});
 			if (!res.ok || destroyed || seq !== stampReqSeq || props.isPreview || isStampBookDisabled()) {
 				return;
 			}

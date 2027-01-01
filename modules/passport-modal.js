@@ -20,7 +20,7 @@ import {
   clearCustomPassportAvatar,
   compressAvatarImageFile,
   qrToDataUrl,
-} from './vendor/passport-runtime.js?v=20261230';
+} from './vendor/passport-runtime.js?v=20270102';
 import {
   PASSPORT_STORAGE_KEY,
   PASSPORT_LAST_SYNC_KEY,
@@ -29,8 +29,6 @@ import {
   readLocalDecksSnapshot,
   syncDeckVault,
 } from './passport-vault.js';
-
-const PUBLIC_STAMP_LEDGER_URL = 'https://passport-stamps.pibulus.workers.dev/v1/public/stamps';
 
 function extractPasskeyCandidate(raw) {
   const trimmed = String(raw || '').trim();
@@ -54,19 +52,6 @@ function extractPasskeyCandidate(raw) {
     }
   }
   return trimmed;
-}
-
-function notifyPublicStampMove(fromPhrase, toPhrase) {
-  if (typeof fetch !== 'function' || !toPhrase) return;
-  void fetch(PUBLIC_STAMP_LEDGER_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      phrase: toPhrase,
-      app: 'slideomatic',
-      ...(fromPhrase && fromPhrase !== toPhrase ? { fromPhrase } : {}),
-    }),
-  }).catch(() => {});
 }
 
 let modalEl = null;
@@ -248,6 +233,7 @@ function renderPassportCard() {
 
   if (!cardController) {
     cardController = mountPassportCard(cardStageEl, props, {
+      disableStampBook: true,
       resolveAvatar(seed, avatarStyle) {
         if (customAvatarUri) return customAvatarUri;
         return buildPassportAvatar(seed, avatarStyle);
@@ -625,7 +611,6 @@ function ensureModalDom() {
         window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
         if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
       }
-      notifyPublicStampMove(oldPhrase, parsed.phrase);
       showUnifyDrawer = false;
       if (unifyInput) unifyInput.value = '';
       if (unifyPreview) {

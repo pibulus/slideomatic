@@ -23,7 +23,7 @@ import {
   syncDeckVault,
 } from '../modules/passport-vault.js';
 
-const EXPECTED_MANIFEST_SHA256 = '55acd45aeb678b5c96b838410474910c8c3ffea2dc9dd518d894b851b2397556';
+const EXPECTED_MANIFEST_SHA256 = '00144b20536fc3aa72b61cf192a82e79d0f7d74cb08fe8094558b420677b8374';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VENDORED_DIR = path.resolve(HERE, '../modules/softstack-passport');
@@ -81,6 +81,21 @@ test('Slide-o-matic shares Phrase-First vectors and first-class Visa Stamp #8', 
   });
   assert.ok(unlockedHtml.includes('passport-flip-btn'));
   assert.ok(unlockedHtml.includes('data-stamp="slideomatic"'));
+});
+
+test('finding 05: recovery words never travel to the public stamp ledger', () => {
+  const controller = fs.readFileSync(path.join(VENDORED_DIR, 'controller.js'), 'utf8');
+  assert.ok(!controller.includes('PUBLIC_SELF_STAMP_APPS'));
+  assert.ok(!/body:\s*JSON\.stringify\(\{\s*phrase:/.test(controller));
+  assert.ok(controller.includes('isPublicPhraseLedgerUrl'));
+
+  const modal = fs.readFileSync(path.resolve(HERE, '../modules/passport-modal.js'), 'utf8');
+  assert.ok(!modal.includes('passport-stamps.pibulus.workers.dev'));
+  assert.ok(!modal.includes('notifyPublicStampMove'));
+  assert.ok(modal.includes('disableStampBook: true'));
+
+  const bundle = fs.readFileSync(path.resolve(HERE, '../modules/vendor/passport-runtime.js'), 'utf8');
+  assert.ok(!bundle.includes('passport-stamps.pibulus.workers.dev/v1/public/stamps'));
 });
 
 test('Deck Vault encrypts/decrypts round-trip, merges LWW + tombstones, and uses { data } CAS', async () => {
