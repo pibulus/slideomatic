@@ -334,6 +334,21 @@ export async function runPassportSync({ quiet = false } = {}) {
     if (result?.skipped || syncGen !== gen || readStoredPhrase() !== phrase) {
       return null;
     }
+    if (result?.synced === false) {
+      // Partial or failed local restore: never stamp a success time or pretend
+      // every deck arrived. Surface what is incomplete and keep the error visible.
+      if (!quiet) {
+        const missing = Array.isArray(result.failed) ? result.failed.length : 0;
+        lastSyncError = missing
+          ? `Vault sync incomplete — ${missing} deck${missing === 1 ? '' : 's'} could not be saved locally.`
+          : 'Vault sync incomplete — some decks could not be saved locally.';
+      }
+      if (result.receivedRemoteUpdates) {
+        window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
+        if (typeof onDecksChangedCallback === 'function') onDecksChangedCallback();
+      }
+      return result;
+    }
     saveLastSyncedAt(new Date().toISOString());
     if (result.receivedRemoteUpdates) {
       window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));
@@ -588,7 +603,11 @@ function ensureModalDom() {
     try {
       // 1. Pull any remote decks from the current vault first so nothing gets stranded.
       if (oldPhrase) {
-        await syncDeckVault(oldPhrase, { isStale: () => syncGen !== gen });
+        const pull = await syncDeckVault(oldPhrase, { isStale: () => syncGen !== gen });
+        if (pull?.skipped) return;
+        if (pull && pull.synced === false) {
+          throw new Error('Could not restore every deck from the current Vault.');
+        }
       }
       if (syncGen !== gen) return;
       // 2. Switch to target passkey and push union-merged decks to the target vault.
@@ -598,6 +617,9 @@ function ensureModalDom() {
       cachedQrUrl = '';
       const result = await syncDeckVault(parsed.phrase, { isStale: () => syncGen !== gen });
       if (result?.skipped || syncGen !== gen) return;
+      if (!result || result.synced === false) {
+        throw new Error('Could not finish syncing decks under the new Passport.');
+      }
       saveLastSyncedAt(new Date().toISOString());
       if (result.receivedRemoteUpdates) {
         window.dispatchEvent(new CustomEvent('slideomatic:decks-synced'));

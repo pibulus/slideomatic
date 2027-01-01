@@ -364,41 +364,241 @@ export function mergeDeckVaultSnapshots(localSnap, remoteSnap) {
   };
 }
 
+function makeRecoveryDeckId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `deck-${crypto.randomUUID()}`;
+  }
+  return `deck-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] === undefined) continue;
+      out[key] = canonicalizeValue(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function stableSerialize(value) {
+  try {
+    return JSON.stringify(canonicalizeValue(value));
+  } catch {
+    return String(value);
+  }
+}
+
+function snapshotRecordFromStored(parsed, deckId = '') {
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.slides)) return null;
+  const meta = parsed.meta && typeof parsed.meta === 'object' ? parsed.meta : {};
+  const updatedAt = Number(meta.updatedAt) || 0;
+  return {
+    slides: parsed.slides,
+    ...(parsed.theme && typeof parsed.theme === 'object' ? { theme: parsed.theme } : {}),
+    meta: {
+      ...meta,
+      ...(deckId ? { deckId } : {}),
+      updatedAt,
+    },
+  };
+}
+
+function vaultRecordsEqual(a, b) {
+  if (!a || !b) return !a && !b;
+  return stableSerialize(a) === stableSerialize(b);
+}
+
+function readStoredDeck(storage, deckId) {
+  const key = `${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`;
+  let raw = null;
+  try {
+    raw = storage.getItem(key);
+  } catch (error) {
+    return { key, raw: null, payload: null, record: null, corrupt: true, error };
+  }
+  if (!raw) return { key, raw: null, payload: null, record: null, corrupt: false };
+  try {
+    const payload = JSON.parse(raw);
+    const record = snapshotRecordFromStored(payload, deckId);
+    if (!record) return { key, raw, payload: null, record: null, corrupt: true };
+    return { key, raw, payload, record, corrupt: false };
+  } catch {
+    return { key, raw, payload: null, record: null, corrupt: true };
+  }
+}
+
 export function applyMergedDecksToStorage(
   merged,
   storage = globalThis.localStorage,
   vaultHash = '',
+  options = {},
 ) {
-  if (!storage || !merged) return;
+  const report = {
+    ok: true,
+    applied: [],
+    removed: [],
+    forked: [],
+    conflicts: [],
+    failures: [],
+  };
+  if (!storage || !merged) {
+    return {
+      ...report,
+      ok: false,
+      failures: [{ deckId: null, op: 'apply', error: 'Missing storage or merged snapshot' }],
+    };
+  }
   const nextDecks = merged.decks || {};
   const nextDeleted = merged.deleted || {};
+  const baselineDecks = options.baseline?.decks || null;
+  const recordFailure = (deckId, op, error) => {
+    report.ok = false;
+    report.failures.push({
+      deckId,
+      op,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  };
 
-  // Write merged decks
-  for (const [deckId, record] of Object.entries(nextDecks)) {
-    const key = `${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`;
+  // Write or refresh decks from the merged snapshot (changed keys only).
+  for (const [deckId, target] of Object.entries(nextDecks)) {
+    if (!target || !Array.isArray(target.slides)) {
+      recordFailure(deckId, 'snapshot', 'Malformed deck record in snapshot — left untouched');
+      continue;
+    }
+    const current = readStoredDeck(storage, deckId);
+    if (current.corrupt) {
+      recordFailure(deckId, 'read', 'Local record is unreadable — left untouched');
+      continue;
+    }
+    const targetRecord = snapshotRecordFromStored(
+      { slides: target.slides, theme: target.theme, meta: target.meta },
+      deckId,
+    );
+    if (!targetRecord) {
+      recordFailure(deckId, 'snapshot', 'Malformed deck metadata in snapshot');
+      continue;
+    }
+    if (current.record && vaultRecordsEqual(current.record, targetRecord)) {
+      continue; // already in sync — no write needed
+    }
+    const targetTs = Number(target?.meta?.updatedAt) || 0;
+    const currentTs = Number(current.record?.meta?.updatedAt) || 0;
+    if (current.record && currentTs >= targetTs) {
+      // Newer (or same-timestamp different) local data exists: keep it and let
+      // the caller re-merge and push it instead of clobbering the edit.
+      report.conflicts.push({
+        deckId,
+        reason: currentTs > targetTs ? 'local-newer' : 'local-changed',
+      });
+      continue;
+    }
+    const storedPayload = {
+      version: 1,
+      updatedAt: targetTs,
+      source:
+        current.payload?.source ||
+        `vault:${String(vaultHash || '').slice(0, 12)}`,
+      slides: target.slides,
+      meta: targetRecord.meta,
+      ...(targetRecord.theme ? { theme: targetRecord.theme } : {}),
+      rev: Number(current.payload?.rev) > 0 ? Number(current.payload.rev) + 1 : 1,
+    };
     try {
-      storage.setItem(key, JSON.stringify(record));
-    } catch {
-      // ignore quota errors per deck
+      const serialized = JSON.stringify(storedPayload);
+      storage.setItem(current.key, serialized);
+      if (storage.getItem(current.key) !== serialized) {
+        throw new Error('Write verification failed');
+      }
+      report.applied.push(deckId);
+    } catch (error) {
+      recordFailure(deckId, 'write', error);
     }
   }
 
-  // Remove decks deleted on another device
+  // Apply remote deletions; fork any local record that changed during sync so
+  // an overlapping edit is never deleted by a tombstone.
   for (const deckId of Object.keys(nextDeleted)) {
     if (nextDecks[deckId]) continue;
-    const key = `${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`;
+    const current = readStoredDeck(storage, deckId);
+    if (!current.raw) continue;
+    if (current.corrupt) {
+      recordFailure(deckId, 'read', 'Local record is unreadable — left untouched');
+      continue;
+    }
+    const delTs = Number(nextDeleted[deckId]) || 0;
+    const currentTs = Number(current.record?.meta?.updatedAt) || 0;
+    const baselineRecord = baselineDecks ? baselineDecks[deckId] || null : null;
+    const changedSinceBaseline = baselineDecks
+      ? !vaultRecordsEqual(baselineRecord, current.record)
+      : false;
+    if (currentTs > delTs) {
+      report.conflicts.push({ deckId, reason: 'local-newer-than-tombstone' });
+      continue;
+    }
+    if (changedSinceBaseline) {
+      const forkId = makeRecoveryDeckId();
+      const forkKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(forkId)}`;
+      const forkTs = Math.max(Date.now(), delTs + 1);
+      const baseName = current.record.meta?.name || 'Recovered deck';
+      const forkPayload = {
+        version: 1,
+        rev: 1,
+        updatedAt: forkTs,
+        source: current.payload?.source || `vault:fork:${deckId}`,
+        slides: current.record.slides,
+        meta: {
+          ...(current.record.meta || {}),
+          name: /\(recovered copy\)$/i.test(baseName)
+            ? baseName
+            : `${baseName} (recovered copy)`,
+          customName: true,
+          deckId: forkId,
+          updatedAt: forkTs,
+          recoveredFrom: deckId,
+          recoveredAt: Date.now(),
+        },
+        ...(current.record.theme ? { theme: current.record.theme } : {}),
+      };
+      try {
+        const serialized = JSON.stringify(forkPayload);
+        storage.setItem(forkKey, serialized);
+        if (storage.getItem(forkKey) !== serialized) {
+          throw new Error('Fork write verification failed');
+        }
+        report.forked.push({ from: deckId, to: forkId });
+      } catch (error) {
+        recordFailure(deckId, 'fork', error);
+        continue; // keep the original record rather than deleting it
+      }
+    }
     try {
-      storage.removeItem(key);
-    } catch {
-      // ignore
+      storage.removeItem(current.key);
+      if (storage.getItem(current.key) !== null) {
+        throw new Error('Delete verification failed');
+      }
+      report.removed.push(deckId);
+    } catch (error) {
+      recordFailure(deckId, 'remove', error);
     }
   }
 
   try {
-    storage.setItem(tombstonesKeyFor(vaultHash), JSON.stringify(nextDeleted));
-  } catch {
-    // ignore
+    const tombKey = tombstonesKeyFor(vaultHash);
+    const serialized = JSON.stringify(nextDeleted);
+    storage.setItem(tombKey, serialized);
+    if (storage.getItem(tombKey) !== serialized) {
+      throw new Error('Tombstone write verification failed');
+    }
+  } catch (error) {
+    recordFailure(null, 'tombstones', error);
   }
+
+  return report;
 }
 
 export async function syncDeckVault(
@@ -413,50 +613,140 @@ export async function syncDeckVault(
 ) {
   const vaultHash = await getDeckVaultHash(phrase);
   let attempt = 0;
+  let pushedAny = false;
+  let receivedAny = false;
+  let lastDeckCount = 0;
+  const allApplied = [];
+  const allRemoved = [];
+  const allForked = [];
+
+  const absorbApplyReport = (report) => {
+    for (const id of report.applied || []) if (!allApplied.includes(id)) allApplied.push(id);
+    for (const id of report.removed || []) if (!allRemoved.includes(id)) allRemoved.push(id);
+    for (const entry of report.forked || []) allForked.push(entry);
+  };
+
+  const skippedResult = () => ({
+    synced: false,
+    skipped: true,
+    pushed: pushedAny,
+    receivedRemoteUpdates: receivedAny,
+    deckCount: lastDeckCount,
+    vaultHash,
+  });
 
   while (attempt < maxRetries) {
-    if (isStale?.()) {
-      return { synced: false, skipped: true, pushed: false, receivedRemoteUpdates: false, deckCount: 0, vaultHash };
-    }
+    if (isStale?.()) return skippedResult();
     attempt += 1;
-    const remote = await loadDeckVaultSnapshot(vaultHash, phrase, { serverUrl, fetchImpl });
-    if (isStale?.()) {
-      return { synced: false, skipped: true, pushed: false, receivedRemoteUpdates: false, deckCount: 0, vaultHash };
-    }
-    const local = readLocalDecksSnapshot(storage, vaultHash);
-    const { merged, localChanged, remoteChanged, receivedRemoteUpdates, deckCount } =
-      mergeDeckVaultSnapshots(local, remote.data || { decks: {}, deleted: {} });
 
-    if (!remoteChanged && !remote.notFound) {
-      if (localChanged && !isStale?.()) {
-        applyMergedDecksToStorage(merged, storage, vaultHash);
+    const remote = await loadDeckVaultSnapshot(vaultHash, phrase, { serverUrl, fetchImpl });
+    if (isStale?.()) return skippedResult();
+
+    const local = readLocalDecksSnapshot(storage, vaultHash);
+    const merge1 = mergeDeckVaultSnapshots(local, remote.data || { decks: {}, deleted: {} });
+    receivedAny = receivedAny || merge1.receivedRemoteUpdates;
+    lastDeckCount = merge1.deckCount;
+
+    if (!merge1.remoteChanged && !remote.notFound) {
+      const applyRes = applyMergedDecksToStorage(merge1.merged, storage, vaultHash, {
+        baseline: local,
+      });
+      absorbApplyReport(applyRes);
+      if (!applyRes.ok) {
+        return {
+          synced: false,
+          pushed: pushedAny,
+          partial: true,
+          receivedRemoteUpdates: receivedAny,
+          deckCount: lastDeckCount,
+          vaultHash,
+          applied: allApplied,
+          removed: allRemoved,
+          forked: allForked,
+          conflicts: applyRes.conflicts,
+          failed: applyRes.failures,
+        };
       }
-      return { synced: true, pushed: false, receivedRemoteUpdates, deckCount, vaultHash };
+      if ((applyRes.conflicts.length || applyRes.forked.length) && attempt < maxRetries) {
+        continue; // fresh local edits need a re-merge and another push
+      }
+      return {
+        synced: true,
+        pushed: pushedAny,
+        receivedRemoteUpdates: receivedAny,
+        deckCount: lastDeckCount,
+        vaultHash,
+        applied: allApplied,
+        removed: allRemoved,
+        forked: allForked,
+      };
     }
 
     if (!remote.notFound && !remote.etag) {
       throw new Error('Deck vault missing conditional write token (ETag) — refusing unsafe overwrite.');
     }
 
-    const writeRes = await saveDeckVaultSnapshot(vaultHash, phrase, merged, {
+    const writeRes = await saveDeckVaultSnapshot(vaultHash, phrase, merge1.merged, {
       serverUrl,
       etag: remote.etag,
       createOnly: remote.notFound,
       fetchImpl,
     });
     if (writeRes.ok) {
-      if (!isStale?.()) {
-        if (localChanged) {
-          applyMergedDecksToStorage(merged, storage, vaultHash);
-        } else {
-          try {
-            storage?.setItem(tombstonesKeyFor(vaultHash), JSON.stringify(merged.deleted || {}));
-          } catch {
-            // ignore
-          }
-        }
+      pushedAny = true;
+      if (isStale?.()) {
+        return {
+          synced: false,
+          skipped: true,
+          staleAfterWrite: true,
+          pushed: true,
+          receivedRemoteUpdates: receivedAny,
+          deckCount: lastDeckCount,
+          vaultHash,
+        };
       }
-      return { synced: true, pushed: true, receivedRemoteUpdates, deckCount, vaultHash };
+      // Apply against the freshly read local state, using the pre-sync local
+      // snapshot as baseline to catch edits and deletions made while PUT was
+      // in flight. Never overwrite a record that changed in the meantime.
+      const applyRes = applyMergedDecksToStorage(merge1.merged, storage, vaultHash, {
+        baseline: local,
+      });
+      absorbApplyReport(applyRes);
+      if (!applyRes.ok) {
+        return {
+          synced: false,
+          pushed: true,
+          partial: true,
+          receivedRemoteUpdates: receivedAny,
+          deckCount: lastDeckCount,
+          vaultHash,
+          applied: allApplied,
+          removed: allRemoved,
+          forked: allForked,
+          conflicts: applyRes.conflicts,
+          failed: applyRes.failures,
+        };
+      }
+      const postLocal = readLocalDecksSnapshot(storage, vaultHash);
+      const remerge = mergeDeckVaultSnapshots(postLocal, merge1.merged);
+      receivedAny = receivedAny || remerge.receivedRemoteUpdates;
+      lastDeckCount = remerge.deckCount;
+      if (remerge.remoteChanged && attempt < maxRetries) {
+        continue; // push the edits saved during PUT before reporting success
+      }
+      if ((applyRes.conflicts.length || applyRes.forked.length) && attempt < maxRetries) {
+        continue;
+      }
+      return {
+        synced: true,
+        pushed: true,
+        receivedRemoteUpdates: receivedAny,
+        deckCount: lastDeckCount,
+        vaultHash,
+        applied: allApplied,
+        removed: allRemoved,
+        forked: allForked,
+      };
     }
     if (!writeRes.conflict) {
       throw new Error('Deck vault sync failed.');

@@ -55,6 +55,23 @@ export function showHudStatus(message, type = '', options = {}) {
 
     toast.textContent = `${message} `;
     toast.appendChild(retryBtn);
+  } else if (typeof options.onAction === 'function') {
+    lastFailedOperation = null;
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'toast__retry-btn';
+    actionBtn.textContent = options.actionLabel || 'Recover';
+
+    const actionHandler = (event) => {
+      event.stopPropagation();
+      hideToast(toastId);
+      options.onAction();
+    };
+    actionBtn.addEventListener('click', actionHandler);
+    handlers.action = actionHandler;
+
+    toast.textContent = `${message} `;
+    toast.appendChild(actionBtn);
   } else {
     toast.textContent = message;
     lastFailedOperation = null;
@@ -70,7 +87,7 @@ export function showHudStatus(message, type = '', options = {}) {
   toastHandlers.set(toast, handlers);
 
   if (type !== 'processing' && !options.onRetry) {
-    const duration = options.duration || TOAST_DURATION[type.toUpperCase()] || TOAST_DURATION.INFO;
+    const duration = options.duration || (options.onAction ? 10000 : TOAST_DURATION[type.toUpperCase()] || TOAST_DURATION.INFO);
     setTimeout(() => {
       if (activeToasts.has(toastId)) {
         hideToast(toastId);
@@ -107,6 +124,12 @@ function hideToast(toastId) {
     const retryBtn = toast.querySelector('.toast__retry-btn');
     if (retryBtn) {
       retryBtn.removeEventListener('click', handlers.retry);
+    }
+  }
+  if (handlers?.action) {
+    const actionBtn = toast.querySelector('.toast__retry-btn');
+    if (actionBtn) {
+      actionBtn.removeEventListener('click', handlers.action);
     }
   }
 

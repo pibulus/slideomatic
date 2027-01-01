@@ -18,6 +18,9 @@ import puppeteer from 'puppeteer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
+const PUBLIC_COLLECTIONS = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'deck-collections.json'), 'utf8'),
+);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -181,9 +184,56 @@ async function runSmoke() {
       }
 
       await page.goto(`${baseUrl}/collections.html`, { waitUntil: 'networkidle0' });
-      const cardCount = await page.$$eval('.collection-card', (els) => els.length);
-      if (cardCount < 3) {
-        recordFailure('collections.html', `Expected >= 3 collection cards, found ${cardCount}`);
+      const publicGroup = Array.isArray(PUBLIC_COLLECTIONS) ? PUBLIC_COLLECTIONS[0] : null;
+      const expectedDecks = Array.isArray(publicGroup?.decks) ? publicGroup.decks : [];
+      if (!publicGroup || expectedDecks.length === 0) {
+        recordFailure('collections.html', 'deck-collections.json public fixture has no decks in its first group');
+      }
+      const renderedCards = await page.$$eval('.collection-card', (cards) =>
+        cards.map((card) => ({
+          title: card.querySelector('.collection-card__title')?.textContent?.trim() || '',
+          href: card.querySelector('.collection-card__actions a')?.getAttribute('href') || '',
+        })),
+      );
+      const cardCount = renderedCards.length;
+      if (expectedDecks.length > 0) {
+        if (cardCount !== expectedDecks.length) {
+          recordFailure(
+            'collections.html',
+            `Expected ${expectedDecks.length} public collection cards, found ${cardCount}`,
+          );
+        }
+        const renderedTitle = await page.$eval('[data-collection-title]', (el) => el.textContent.trim());
+        if (publicGroup.title && renderedTitle !== publicGroup.title) {
+          recordFailure(
+            'collections.html',
+            `Expected collection title "${publicGroup.title}", found "${renderedTitle}"`,
+          );
+        }
+        expectedDecks.forEach((deck, index) => {
+          const card = renderedCards[index];
+          if (!card) return;
+          const expectedTitle = deck.title || 'Untitled deck';
+          if (card.title !== expectedTitle) {
+            recordFailure(
+              'collections.html',
+              `Card ${index + 1} title: expected "${expectedTitle}", found "${card.title}"`,
+            );
+          }
+          const expectedHref = deck.shareId
+            ? `/s/${encodeURIComponent(deck.shareId)}`
+            : deck.slides
+              ? `deck.html#slides=${encodeURIComponent(deck.slides)}`
+              : deck.deckId
+                ? `deck.html#deck=${encodeURIComponent(deck.deckId)}`
+                : 'deck.html';
+          if (card.href !== expectedHref) {
+            recordFailure(
+              'collections.html',
+              `Card ${index + 1} link: expected "${expectedHref}", found "${card.href}"`,
+            );
+          }
+        });
       }
       if (pageErrors.length) {
         recordFailure('collections.html', `Page errors: ${pageErrors.join('; ')}`);

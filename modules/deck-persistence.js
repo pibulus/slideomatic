@@ -20,6 +20,9 @@ import { walkSlideImages } from './slide-frames.js';
 import { PASSPORT_STORAGE_KEY, PASSPORT_LAST_SYNC_KEY, syncDeckVault } from './passport-vault.js';
 
 let vaultSyncTimer = null;
+const loadedRevisions = new Map();
+let lastRecovery = null;
+
 function readStoredPassportPhrase() {
   if (typeof localStorage === 'undefined') return '';
   try {
@@ -37,7 +40,8 @@ function queueBackgroundDeckSync() {
     const activePhrase = readStoredPassportPhrase();
     if (!activePhrase) return;
     void syncDeckVault(activePhrase)
-      .then(() => {
+      .then((result) => {
+        if (!result?.synced) return;
         try {
           localStorage.setItem(PASSPORT_LAST_SYNC_KEY, new Date().toISOString());
         } catch {
@@ -171,7 +175,8 @@ export async function loadSlides() {
     if (activePhrase) {
       try {
         await Promise.race([
-          syncDeckVault(activePhrase).then(() => {
+          syncDeckVault(activePhrase).then((result) => {
+            if (!result?.synced) return;
             try {
               localStorage.setItem(PASSPORT_LAST_SYNC_KEY, new Date().toISOString());
             } catch {
@@ -357,6 +362,7 @@ function materializeSharedDeck(slideArray, options = {}) {
   const autoLinksSpec = options.autolinks !== undefined ? options.autolinks : meta.autolinks;
   const payload = {
     version: 1,
+    rev: 1,
     updatedAt,
     source: options.source || 'share',
     slides: sharedSlides,
@@ -378,6 +384,7 @@ function materializeSharedDeck(slideArray, options = {}) {
     if (!localStorage.getItem(storageKey)) {
       throw new Error('Save verification failed');
     }
+    loadedRevisions.set(storageKey, 1);
     localStorage.setItem(LAST_DECK_KEY, deckId);
     setActiveDeckId(deckId);
     setDeckStorageKey(storageKey);
@@ -390,7 +397,7 @@ function materializeSharedDeck(slideArray, options = {}) {
 }
 
 function replaceUrlWithDeckId(deckId) {
-  if (!window.history || typeof window.history.replaceState !== 'function') return;
+  if (typeof window === 'undefined' || !window.history || typeof window.history.replaceState !== 'function') return;
   try {
     const target = new URL('/deck.html', window.location.origin);
     target.hash = `deck=${encodeURIComponent(deckId)}`;
@@ -436,62 +443,164 @@ function getDeckStorageKey() {
 }
 
 async function loadPersistedDeck() {
+  const key = getDeckStorageKey();
+  let stored = null;
   try {
-    const key = getDeckStorageKey();
-    const stored = localStorage.getItem(key);
-    if (!stored) return null;
-    const payload = JSON.parse(stored);
-    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.slides)) {
-      return null;
-    }
-    if (payload.theme && typeof payload.theme === 'object') {
-      applySharedThemeHook(payload.theme);
-    }
-    await applyDeckAutoLinksHook(extractAutoLinksSpec(payload));
-
-    try {
-      validateSlides(payload.slides);
-    } catch (validationError) {
-      console.warn('[loadPersistedDeck] Stored slides failed validation, backing up:', validationError);
-      stashCorruptDeck(key, stored);
-      showHudStatusHook('Recovered from a damaged local save (backup kept)', 'warning');
-      setTimeout(hideHudStatusHook, 3200);
-      return null;
-    }
-
-    return payload.slides;
+    stored = localStorage.getItem(key);
   } catch (error) {
-    console.warn('Failed to load deck overrides from localStorage:', error);
-    try {
-      const key = getDeckStorageKey();
-      const raw = localStorage.getItem(key);
-      if (raw) stashCorruptDeck(key, raw);
-      localStorage.removeItem(key);
-      showHudStatusHook('Recovered from a damaged local save', 'warning');
-      setTimeout(hideHudStatusHook, 3200);
-    } catch {
-      // Ignore cleanup failure
-    }
+    console.warn('Failed to read deck overrides from localStorage:', error);
     return null;
   }
+  if (!stored) {
+    loadedRevisions.set(key, 0);
+    return null;
+  }
+
+  let payload = null;
+  try {
+    payload = JSON.parse(stored);
+  } catch (parseError) {
+    console.warn('[loadPersistedDeck] Stored deck is not valid JSON — leaving it untouched:', parseError);
+    handleDamagedDeck(key, stored, 'parse');
+    return null;
+  }
+
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    !Array.isArray(payload.slides)
+  ) {
+    console.warn('[loadPersistedDeck] Stored deck has an unexpected shape — leaving it untouched');
+    handleDamagedDeck(key, stored, 'shape');
+    return null;
+  }
+
+  try {
+    validateSlides(payload.slides);
+  } catch (validationError) {
+    console.warn('[loadPersistedDeck] Stored slides failed validation — keeping the original:', validationError);
+    handleDamagedDeck(key, stored, 'validation');
+    return null;
+  }
+
+  loadedRevisions.set(key, Number(payload.rev) || 0);
+
+  // Theme/autolink setup is rendering, not persistence: failures must never
+  // discard a valid stored deck.
+  if (payload.theme && typeof payload.theme === 'object') {
+    try {
+      await applySharedThemeHook(payload.theme);
+    } catch (themeError) {
+      console.warn('[loadPersistedDeck] Could not apply stored deck theme:', themeError);
+    }
+  }
+  try {
+    await applyDeckAutoLinksHook(extractAutoLinksSpec(payload));
+  } catch (autoLinksError) {
+    console.warn('[loadPersistedDeck] Could not apply stored deck links:', autoLinksError);
+  }
+
+  return payload.slides;
 }
 
-function stashCorruptDeck(key, raw) {
+function backupCorruptDeck(key, raw) {
+  const backupKey = `${CORRUPT_BACKUP_PREFIX}${key}`;
   try {
-    // Prune older corrupt backups so localStorage never fills up silently
+    localStorage.setItem(backupKey, raw);
+    if (localStorage.getItem(backupKey) !== raw) {
+      return null;
+    }
+  } catch (error) {
+    console.warn('Could not back up damaged deck payload:', error);
+    return null;
+  }
+  try {
+    // Prune older backups only AFTER the new backup verified, never the one just written.
     const existingKeys = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(CORRUPT_BACKUP_PREFIX)) existingKeys.push(k);
+      if (k && k !== backupKey && k.startsWith(CORRUPT_BACKUP_PREFIX)) existingKeys.push(k);
     }
     while (existingKeys.length >= MAX_CORRUPT_BACKUPS) {
       const drop = existingKeys.shift();
       if (drop) localStorage.removeItem(drop);
     }
-    localStorage.setItem(`${CORRUPT_BACKUP_PREFIX}${key}`, raw);
   } catch (error) {
-    console.warn('Could not back up corrupt deck payload:', error);
+    console.warn('Could not prune old damaged-deck backups:', error);
   }
+  return backupKey;
+}
+
+function handleDamagedDeck(key, raw, reason) {
+  const backupKey = backupCorruptDeck(key, raw);
+  lastRecovery = {
+    key,
+    raw,
+    backupKey,
+    backedUp: Boolean(backupKey),
+    reason,
+    at: Date.now(),
+  };
+
+  // The damaged record stays exactly where it is. Open a brand-new blank deck
+  // so the next edit can never overwrite the only copy of the damaged data.
+  const recoveryDeckId = generateDeckId();
+  const recoveryKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(recoveryDeckId)}`;
+  setActiveDeckId(recoveryDeckId);
+  setDeckStorageKey(recoveryKey);
+  loadedRevisions.set(recoveryKey, 0);
+  replaceUrlWithDeckId(recoveryDeckId);
+
+  const message = backupKey
+    ? 'Damaged local save left untouched (backup kept) — opened a fresh blank deck'
+    : 'Damaged local save left untouched — download the raw copy before editing';
+  try {
+    showHudStatusHook(message, 'warning', {
+      actionLabel: 'Download raw',
+      duration: 12000,
+      onAction: () => downloadRecoveredDeck(),
+    });
+  } catch {
+    // HUD unavailable
+  }
+}
+
+export function getLastRecoveredDeck() {
+  return lastRecovery;
+}
+
+export function downloadRecoveredDeck(raw = lastRecovery?.raw, filename = 'slide-o-matic-recovered-save.json') {
+  if (typeof raw !== 'string' || !raw) return false;
+  if (
+    typeof document === 'undefined' ||
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    const blob = new Blob([raw], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch (error) {
+    console.warn('Could not download recovered deck save:', error);
+    return false;
+  }
+}
+
+function buildConflictForkName(name) {
+  const base = String(name || '').trim() || 'Untitled deck';
+  return /\(recovered copy\)$/i.test(base) ? base : `${base} (recovered copy)`;
 }
 
 export function persistSlides(options = {}) {
@@ -509,14 +618,35 @@ export function persistSlides(options = {}) {
   }
 
   try {
-    // Preserve existing metadata (`starred`, custom renamed `name`, original `source`)
+    // Read the current stored record synchronously so the revision check and
+    // the write below happen in one uninterrupted commit turn.
     let existing = null;
+    let existingRaw = null;
+    let existingUnreadable = false;
     try {
-      const raw = localStorage.getItem(targetStorageKey);
-      if (raw) existing = JSON.parse(raw);
+      existingRaw = localStorage.getItem(targetStorageKey);
+      if (existingRaw) {
+        const parsed = JSON.parse(existingRaw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          existing = parsed;
+        } else {
+          existingUnreadable = true;
+        }
+        if (existing && !Array.isArray(existing.slides)) existingUnreadable = true;
+      }
     } catch {
-      existing = null;
+      existingUnreadable = true;
     }
+
+    const existingRev = existing ? Number(existing.rev) || 0 : 0;
+    const expectedRev = loadedRevisions.has(targetStorageKey)
+      ? loadedRevisions.get(targetStorageKey)
+      : existingRev;
+    const recordMissingButWasLoaded = !existingRaw && expectedRev > 0;
+    const conflict =
+      existingUnreadable ||
+      (existing && existingRev !== expectedRev) ||
+      recordMissingButWasLoaded;
 
     const prevMeta = existing?.meta && typeof existing.meta === 'object' ? existing.meta : {};
     const updatedAt = Date.now();
@@ -553,8 +683,59 @@ export function persistSlides(options = {}) {
       }
     }
 
+    if (conflict) {
+      // Another tab (or a deletion) moved the deck on since this editor loaded it.
+      // Never clobber the newer record: fork this editor's state into a fresh deck.
+      const forkDeckId = generateDeckId();
+      const forkStorageKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(forkDeckId)}`;
+      const forkPayload = {
+        version: 1,
+        rev: 1,
+        updatedAt,
+        source: `conflict-fork:${targetDeckId}`,
+        slides,
+        meta: {
+          ...nextMeta,
+          name: buildConflictForkName(resolvedName),
+          customName: true,
+          deckId: forkDeckId,
+          recoveredFrom: targetDeckId,
+          conflictDetectedAt: updatedAt,
+        },
+      };
+      if (currentTheme && typeof currentTheme === 'object') {
+        forkPayload.theme = currentTheme;
+      }
+      const forkSerialized = JSON.stringify(forkPayload);
+      localStorage.setItem(forkStorageKey, forkSerialized);
+      if (localStorage.getItem(forkStorageKey) !== forkSerialized) {
+        throw new Error('Fork save verification failed');
+      }
+      loadedRevisions.set(forkStorageKey, 1);
+      setActiveDeckId(forkDeckId);
+      setDeckStorageKey(forkStorageKey);
+      replaceUrlWithDeckId(forkDeckId);
+      setDeckPersistFailureNotified(false);
+      markDeckAsRecent(forkDeckId);
+      updateDeckNameDisplayHook();
+      queueBackgroundDeckSync();
+      if (!silent) showSaveStatusHook('saved');
+      try {
+        showHudStatusHook(
+          'This deck changed in another tab — edits saved as a separate copy',
+          'warning',
+          { duration: 8000 },
+        );
+      } catch {
+        // HUD unavailable
+      }
+      return true;
+    }
+
+    const nextRev = existingRev + 1;
     const payload = {
       version: 1,
+      rev: nextRev,
       updatedAt,
       source: existing?.source || `local:${targetDeckId}`,
       slides,
@@ -564,7 +745,12 @@ export function persistSlides(options = {}) {
       payload.theme = currentTheme;
     }
 
-    localStorage.setItem(targetStorageKey, JSON.stringify(payload));
+    const serialized = JSON.stringify(payload);
+    localStorage.setItem(targetStorageKey, serialized);
+    if (localStorage.getItem(targetStorageKey) !== serialized) {
+      throw new Error('Save verification failed');
+    }
+    loadedRevisions.set(targetStorageKey, nextRev);
 
     // Only commit the forked deck ID & URL AFTER localStorage.setItem succeeds!
     if (needsNewId) {
@@ -601,7 +787,9 @@ export function persistSlides(options = {}) {
 
 export function clearPersistedDeck() {
   try {
-    localStorage.removeItem(getDeckStorageKey());
+    const key = getDeckStorageKey();
+    localStorage.removeItem(key);
+    loadedRevisions.delete(key);
     setDeckPersistFailureNotified(false);
   } catch (error) {
     console.warn('Failed to clear deck overrides from localStorage:', error);
