@@ -66,6 +66,7 @@ import {
   persistSlides,
   generateDeckId,
   registerDeckPersistenceHooks,
+  serializeDeckPayloadForStorage,
 } from './modules/deck-persistence.js';
 import { slidesRoot, initDomRefs } from './modules/dom-refs.js';
 import {
@@ -993,7 +994,7 @@ function duplicateActiveDeck() {
   };
 
   try {
-    localStorage.setItem(storageKey, JSON.stringify(payload));
+    localStorage.setItem(storageKey, serializeDeckPayloadForStorage(payload));
     localStorage.setItem('slideomatic:last-deck', newDeckId);
     setActiveDeckId(newDeckId);
     setDeckStorageKey(storageKey);

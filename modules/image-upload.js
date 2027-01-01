@@ -6,6 +6,7 @@ import { replaceSlideAt } from './slide-actions.js';
 import { setActiveSlide } from './navigation.js';
 import { getFrameAt, updateFrameInSlide } from './slide-frames.js';
 import { addImageToSlide, canAddMoreImages } from './slide-image-ui.js';
+import { putLocalAssetDataUrl } from './local-assets.js';
 import {
     updateSlideImage,
     findSlideIndexForPlaceholder,
@@ -20,10 +21,13 @@ const MAX_IMAGE_BYTES = CONFIG.IMAGE.MAX_BYTES;
 const TARGET_IMAGE_BYTES = CONFIG.IMAGE.TARGET_BYTES;
 
 /**
- * Compress any File/Blob and attempt Netlify Blob upload with clean local fallback.
- * Used uniformly by stage drop/click, global paste, edit drawer, stock search, and AI images.
+ * Compress any File/Blob and keep durable local bytes in IndexedDB keyed by
+ * content hash. Nothing is uploaded to a hosting service at ingestion time:
+ * media stays local until an explicit publication (Share, export snapshot).
+ * Used uniformly by stage drop/click, global paste, edit drawer, stock search,
+ * and AI images.
  */
-export async function processImageFile(file, { alt = '', tryUpload = true } = {}) {
+export async function processImageFile(file, { alt = '' } = {}) {
     if (!file || (file.type && !file.type.startsWith('image/'))) {
         throw new Error('Please choose an image file');
     }
@@ -38,33 +42,25 @@ export async function processImageFile(file, { alt = '', tryUpload = true } = {}
     }
 
     const dataUrl = await fileToBase64(compressedFile);
-    let uploadResult = null;
-    let usedInlineFallback = !tryUpload;
-
-    if (tryUpload) {
-        try {
-            uploadResult = await uploadOptimizedImage({
-                dataUrl,
-                mimeType: resolvedFormat,
-                filename: file.name || 'image.webp',
-                size: sizeInBytes,
-            });
-        } catch (uploadError) {
-            usedInlineFallback = true;
-            debug('Asset upload unavailable, storing inline:', uploadError?.message);
-        }
+    let localAsset = null;
+    try {
+        localAsset = await putLocalAssetDataUrl(dataUrl);
+    } catch (storageError) {
+        debug('Local image store unavailable, keeping inline data URL:', storageError?.message);
     }
+    const usedInlineFallback = !localAsset;
 
     return {
         imageData: {
-            src: uploadResult?.url ?? dataUrl,
+            src: dataUrl,
             alt: alt || (file.name || '').replace(/\.[^/.]+$/, ''),
             originalFilename: file.name || 'image.webp',
             compressedSize: sizeInBytes,
             compressedFormat: resolvedFormat,
             uploadedAt: Date.now(),
-            assetId: uploadResult?.assetId ?? null,
-            storage: uploadResult ? 'netlify-asset' : 'inline',
+            localAssetId: localAsset?.id ?? null,
+            assetId: null,
+            storage: localAsset ? 'local-asset' : 'inline',
         },
         sizeLabel,
         hitSoftLimit,
@@ -76,12 +72,12 @@ export async function processImageFile(file, { alt = '', tryUpload = true } = {}
  * Compress a raw data:image/* string (such as Gemini PNG output) into a lean
  * <=500KB WebP/JPEG payload so AI art never blows localStorage or /share caps.
  */
-export async function compressDataUrl(dataUrl, filename = 'generated-illustration.png', { tryUpload = false } = {}) {
+export async function compressDataUrl(dataUrl, filename = 'generated-illustration.png') {
     try {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
         const file = new File([blob], filename, { type: blob.type || 'image/png' });
-        const processed = await processImageFile(file, { tryUpload });
+        const processed = await processImageFile(file);
         return processed.imageData;
     } catch (error) {
         debug('compressDataUrl fallback to raw dataUrl:', error?.message);
@@ -120,7 +116,6 @@ export async function handleImageUpload(file, placeholderElement, imageConfig = 
     try {
         const { imageData, sizeLabel, hitSoftLimit, usedInlineFallback } = await processImageFile(file, {
             alt: imageConfig.alt || '',
-            tryUpload: true,
         });
 
         if (progressFill) progressFill.style.width = '100%';
@@ -223,21 +218,6 @@ export async function compressImage(file) {
     throw new Error('Could not shrink image under 500KB. Try exporting a smaller source.');
 }
 
-async function uploadOptimizedImage({ dataUrl, mimeType, filename, size }) {
-    const response = await fetch('/.netlify/functions/upload-asset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl, mimeType, filename, size }),
-    });
-
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) {
-        const message = payload?.error?.message || payload?.error || 'Unable to upload image asset';
-        throw new Error(message);
-    }
-    return payload;
-}
-
 export async function handleGlobalPaste(event) {
     const target = event.target;
     if (target && (target.matches('input, textarea') || target.isContentEditable)) {
@@ -278,7 +258,7 @@ export async function handleGlobalPaste(event) {
 
         showHudStatus('Pasting image…', 'processing');
         try {
-            const { imageData, sizeLabel } = await processImageFile(file, { tryUpload: true });
+            const { imageData, sizeLabel } = await processImageFile(file);
             const nextUnit = addImageToSlide(activeUnit, imageData);
             slides[currentIndex] = updateFrameInSlide(slide, currentFrameIndex, nextUnit);
             replaceSlideAt(currentIndex, { focus: false });

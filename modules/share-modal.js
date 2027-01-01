@@ -63,9 +63,9 @@ export function initShareModal() {
   slugInput?.addEventListener('input', handleOptionInput);
   passwordInput?.addEventListener('input', handleOptionInput);
 
-  exportJsonBtn?.addEventListener('click', () => {
-    downloadDeck();
-    showShareStatus('.sld deck downloaded.', 'success', 2000);
+  exportJsonBtn?.addEventListener('click', async () => {
+    const exported = await downloadDeck();
+    if (exported) showShareStatus('.sld deck downloaded.', 'success', 2000);
   });
 
   copyBtn?.addEventListener('click', async () => {

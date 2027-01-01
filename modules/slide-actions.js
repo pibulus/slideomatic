@@ -21,6 +21,7 @@ import {
 } from './state.js';
 import { validateSlides } from './validation.js';
 import { persistSlides, generateDeckId } from './deck-persistence.js';
+import { hydrateSlidesLocalAssets, resolvePortableSlides } from './local-assets.js';
 import { clamp, deepClone } from './utils.js';
 import {
   updateTotalCounter,
@@ -465,9 +466,38 @@ export function normalizeDeckFilename(rawName, fallbackName = 'slides') {
   return `${safeName || 'slides'}.sld`;
 }
 
-export function downloadDeck(filename) {
+export async function downloadDeck(filename) {
   const currentTheme = getCurrentThemeHook();
   const deckName = deriveDeckNameHook(slides);
+
+  let prepared;
+  try {
+    prepared = await resolvePortableSlides(slides);
+  } catch (error) {
+    console.warn('Could not prepare portable deck export:', error);
+    showHudStatusHook('Could not prepare the deck export — try again', 'error');
+    setTimeout(hideHudStatusHook, 3000);
+    return false;
+  }
+
+  if (prepared.unresolved.length > 0) {
+    const labels = prepared.unresolved.slice(0, 3).map((item) => item.src).join('\n');
+    const more =
+      prepared.unresolved.length > 3
+        ? `\n…and ${prepared.unresolved.length - 3} more`
+        : '';
+    const proceed =
+      typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(
+            `${prepared.unresolved.length} image${prepared.unresolved.length === 1 ? '' : 's'} could not be embedded and will stay as external links:\n${labels}${more}\n\nExport the deck anyway?`,
+          )
+        : true;
+    if (!proceed) {
+      showHudStatusHook('Export cancelled — remote images not embedded', 'info');
+      setTimeout(hideHudStatusHook, 3000);
+      return false;
+    }
+  }
 
   const payload = {
     format: 'slideomatic/v1',
@@ -477,7 +507,7 @@ export function downloadDeck(filename) {
       exportedAt: Date.now(),
     },
     theme: currentTheme,
-    slides: slides,
+    slides: prepared.slides,
   };
 
   const json = JSON.stringify(payload, null, 2);
@@ -497,8 +527,17 @@ export function downloadDeck(filename) {
     link.remove();
     URL.revokeObjectURL(url);
   }
-  showHudStatusHook('Deck exported (.sld)', 'success');
-  setTimeout(hideHudStatusHook, 1600);
+  if (prepared.unresolved.length > 0) {
+    showHudStatusHook(
+      `Deck exported (.sld) — ${prepared.unresolved.length} external image link${prepared.unresolved.length === 1 ? '' : 's'} not embedded`,
+      'warning',
+    );
+    setTimeout(hideHudStatusHook, 3200);
+  } else {
+    showHudStatusHook('Deck exported (.sld)', 'success');
+    setTimeout(hideHudStatusHook, 1600);
+  }
+  return true;
 }
 
 export function loadDeckFile(file) {
@@ -532,6 +571,7 @@ export function loadDeckFile(file) {
       cancelPendingEditDrawerWork();
       clearUndoHistory();
       await applyDeckAutoLinksHook(deckAutoLinks);
+      const assetReport = await hydrateSlidesLocalAssets(newSlides);
 
       // Fork a fresh local deck ID so importing a JSON file never overwrites
       // the active saved deck or deletes its uploaded assets.
@@ -557,8 +597,18 @@ export function loadDeckFile(file) {
       });
 
       if (persisted) {
-        showHudStatusHook(`Loaded ${newSlides.length} slides`, 'success');
-        setTimeout(hideHudStatusHook, 1800);
+        const unresolvedCount =
+          assetReport.unresolvedRemote.length + assetReport.manageFailed.length + assetReport.missing.length;
+        if (unresolvedCount > 0) {
+          showHudStatusHook(
+            `Loaded ${newSlides.length} slides — ${unresolvedCount} remote image${unresolvedCount === 1 ? '' : 's'} still linked`,
+            'warning',
+          );
+          setTimeout(hideHudStatusHook, 3200);
+        } else {
+          showHudStatusHook(`Loaded ${newSlides.length} slides`, 'success');
+          setTimeout(hideHudStatusHook, 1800);
+        }
       }
     } catch (error) {
       console.error('Failed to load deck:', error);

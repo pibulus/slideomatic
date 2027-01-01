@@ -53,6 +53,7 @@ const SHELL_ASSETS = [
   '/modules/image-utils.js',
   '/modules/keyboard-nav.js',
   '/modules/lazy-images.js',
+  '/modules/local-assets.js',
   '/modules/navigation.js',
   '/modules/onboarding.js',
   '/modules/passport-vault.js',

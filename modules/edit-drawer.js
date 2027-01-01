@@ -805,7 +805,7 @@ export async function handleImageFile(context, file, replaceIndex = null) {
 
   try {
     ctx.showHudStatus('Optimizing image…', 'processing');
-    const { imageData, sizeLabel } = await processImageFile(file, { tryUpload: true });
+    const { imageData, sizeLabel } = await processImageFile(file);
 
     const slides = ctx.getSlides();
     const idx = ctx.getCurrentIndex();

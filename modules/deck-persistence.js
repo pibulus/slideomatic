@@ -17,6 +17,11 @@ import {
 import { deriveDeckName } from './utils.js';
 import { validateSlides } from './validation.js';
 import { walkSlideImages } from './slide-frames.js';
+import {
+  hydrateSlidesLocalAssets,
+  isLocalAssetRef,
+  localAssetRef,
+} from './local-assets.js';
 import { PASSPORT_STORAGE_KEY, PASSPORT_LAST_SYNC_KEY, syncDeckVault } from './passport-vault.js';
 
 let vaultSyncTimer = null;
@@ -80,6 +85,37 @@ export function registerDeckPersistenceHooks(hooks = {}) {
   if (typeof hooks.requestSharePassword === 'function') requestSharePasswordHook = hooks.requestSharePassword;
 }
 
+/**
+ * Serialize a deck payload with compact local-asset refs while keeping the
+ * in-memory slides hydrated with displayable data URLs.
+ */
+export function serializeDeckPayloadForStorage(record) {
+  const swaps = [];
+  if (Array.isArray(record?.slides)) {
+    record.slides.forEach((slide) => {
+      walkSlideImages(slide, ({ image }) => {
+        if (!image || typeof image !== 'object' || !image.localAssetId) return;
+        const currentSrc = typeof image.src === 'string' ? image.src : '';
+        if (
+          currentSrc.startsWith('data:') ||
+          currentSrc === '' ||
+          isLocalAssetRef(currentSrc)
+        ) {
+          swaps.push([image, image.src]);
+          image.src = localAssetRef(image.localAssetId);
+        }
+      });
+    });
+  }
+  try {
+    return JSON.stringify(record);
+  } finally {
+    for (const [image, originalSrc] of swaps) {
+      image.src = originalSrc;
+    }
+  }
+}
+
 function extractAutoLinksSpec(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   if (payload.autolinks !== undefined) return payload.autolinks;
@@ -135,12 +171,10 @@ export async function loadSlides() {
 
       if (Array.isArray(data)) {
         await applyDeckAutoLinksHook(null);
-        const result = materializeSharedDeck(data, { source: 'share:data' });
-        showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export .sld to keep edits)',
-          result.persisted ? 'success' : 'warning'
-        );
-        setTimeout(hideHudStatusHook, 2000);
+        const result = await materializeSharedDeck(data, { source: 'share:data' });
+        const status = sharedCopyStatus(result);
+        showHudStatusHook(status.message, status.type);
+        setTimeout(hideHudStatusHook, status.type === 'warning' ? 3200 : 2000);
         return result.slides;
       }
       if (data && Array.isArray(data.slides)) {
@@ -149,17 +183,15 @@ export async function loadSlides() {
         }
         const autoLinksSpec = extractAutoLinksSpec(data);
         await applyDeckAutoLinksHook(autoLinksSpec);
-        const result = materializeSharedDeck(data.slides, {
+        const result = await materializeSharedDeck(data.slides, {
           source: 'share:data',
           theme: data.theme,
           meta: data.meta,
           autolinks: autoLinksSpec,
         });
-        showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export .sld to keep edits)',
-          result.persisted ? 'success' : 'warning'
-        );
-        setTimeout(hideHudStatusHook, 2000);
+        const status = sharedCopyStatus(result);
+        showHudStatusHook(status.message, status.type);
+        setTimeout(hideHudStatusHook, status.type === 'warning' ? 3200 : 2000);
         return result.slides;
       }
     } catch (error) {
@@ -248,17 +280,15 @@ async function attemptSharedDeckLoad(shareId) {
         }
         const autoLinksSpec = extractAutoLinksSpec(record);
         await applyDeckAutoLinksHook(autoLinksSpec);
-        const result = materializeSharedDeck(record.slides, {
+        const result = await materializeSharedDeck(record.slides, {
           source: `share:${shareId}`,
           theme: record.theme,
           meta: record.meta,
           autolinks: autoLinksSpec,
         });
-        showHudStatusHook(
-          result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export .sld to keep edits)',
-          result.persisted ? 'success' : 'warning'
-        );
-        setTimeout(hideHudStatusHook, 2000);
+        const status = sharedCopyStatus(result);
+        showHudStatusHook(status.message, status.type);
+        setTimeout(hideHudStatusHook, status.type === 'warning' ? 3200 : 2000);
         return result.slides;
       }
       throw new Error('This shared deck arrived with an unreadable payload.');
@@ -349,10 +379,28 @@ function detachSharedAssetRefs(slideArray) {
   });
 }
 
-function materializeSharedDeck(slideArray, options = {}) {
+function sharedCopyStatus(result) {
+  if (!result.persisted) {
+    return {
+      message: 'Opened read-only (browser storage full — export .sld to keep edits)',
+      type: 'warning',
+    };
+  }
+  const unresolved = (result.unresolvedRemoteCount || 0) + (result.snapshotFailedCount || 0);
+  if (unresolved > 0) {
+    return {
+      message: `Shared deck copied locally — ${unresolved} image${unresolved === 1 ? '' : 's'} still linked to the network`,
+      type: 'warning',
+    };
+  }
+  return { message: 'Shared deck copied locally', type: 'success' };
+}
+
+async function materializeSharedDeck(slideArray, options = {}) {
   const sharedSlides = JSON.parse(JSON.stringify(slideArray));
   detachSharedAssetRefs(sharedSlides);
   validateSlides(sharedSlides);
+  const assetReport = await hydrateSlidesLocalAssets(sharedSlides);
 
   const deckId = generateDeckId();
   const updatedAt = Date.now();
@@ -380,8 +428,9 @@ function materializeSharedDeck(slideArray, options = {}) {
   }
 
   try {
-    localStorage.setItem(storageKey, JSON.stringify(payload));
-    if (!localStorage.getItem(storageKey)) {
+    const serialized = serializeDeckPayloadForStorage(payload);
+    localStorage.setItem(storageKey, serialized);
+    if (localStorage.getItem(storageKey) !== serialized) {
       throw new Error('Save verification failed');
     }
     loadedRevisions.set(storageKey, 1);
@@ -389,10 +438,20 @@ function materializeSharedDeck(slideArray, options = {}) {
     setActiveDeckId(deckId);
     setDeckStorageKey(storageKey);
     replaceUrlWithDeckId(deckId);
-    return { slides: sharedSlides, persisted: true };
+    return {
+      slides: sharedSlides,
+      persisted: true,
+      unresolvedRemoteCount: assetReport.unresolvedRemote.length,
+      snapshotFailedCount: assetReport.manageFailed.length + assetReport.missing.length,
+    };
   } catch (error) {
     console.warn('Unable to save shared deck copy locally:', error);
-    return { slides: sharedSlides, persisted: false };
+    return {
+      slides: sharedSlides,
+      persisted: false,
+      unresolvedRemoteCount: assetReport.unresolvedRemote.length,
+      snapshotFailedCount: assetReport.manageFailed.length + assetReport.missing.length,
+    };
   }
 }
 
@@ -484,7 +543,30 @@ async function loadPersistedDeck() {
     return null;
   }
 
-  loadedRevisions.set(key, Number(payload.rev) || 0);
+  const assetReport = await hydrateSlidesLocalAssets(payload.slides);
+  let storedRev = Number(payload.rev) || 0;
+  if (assetReport.captured > 0 || assetReport.migrated > 0) {
+    try {
+      const nextPayload = { ...payload, rev: storedRev + 1, slides: payload.slides };
+      const serialized = serializeDeckPayloadForStorage(nextPayload);
+      localStorage.setItem(key, serialized);
+      if (localStorage.getItem(key) === serialized) {
+        storedRev += 1;
+      }
+    } catch (error) {
+      console.warn('[loadPersistedDeck] Could not persist hydrated local images:', error);
+    }
+  }
+  loadedRevisions.set(key, storedRev);
+
+  const lostCount = assetReport.missing.length + assetReport.manageFailed.length;
+  if (lostCount > 0) {
+    showHudStatusHook(
+      `${lostCount} image${lostCount === 1 ? '' : 's'} could not be restored locally`,
+      'warning',
+    );
+    setTimeout(hideHudStatusHook, 3200);
+  }
 
   // Theme/autolink setup is rendering, not persistence: failures must never
   // discard a valid stored deck.
@@ -706,7 +788,7 @@ export function persistSlides(options = {}) {
       if (currentTheme && typeof currentTheme === 'object') {
         forkPayload.theme = currentTheme;
       }
-      const forkSerialized = JSON.stringify(forkPayload);
+      const forkSerialized = serializeDeckPayloadForStorage(forkPayload);
       localStorage.setItem(forkStorageKey, forkSerialized);
       if (localStorage.getItem(forkStorageKey) !== forkSerialized) {
         throw new Error('Fork save verification failed');
@@ -745,7 +827,7 @@ export function persistSlides(options = {}) {
       payload.theme = currentTheme;
     }
 
-    const serialized = JSON.stringify(payload);
+    const serialized = serializeDeckPayloadForStorage(payload);
     localStorage.setItem(targetStorageKey, serialized);
     if (localStorage.getItem(targetStorageKey) !== serialized) {
       throw new Error('Save verification failed');

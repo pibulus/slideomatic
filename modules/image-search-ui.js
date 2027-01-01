@@ -184,7 +184,6 @@ async function selectImage(item, cell) {
 
     const { imageData: baseData, sizeLabel } = await processImageFile(file, {
       alt: item.alt,
-      tryUpload: true,
     });
 
     const imageData = {
