@@ -17,6 +17,9 @@ import { hideToastById } from './hud.js';
 export const STORAGE_KEY_API = 'slideomatic_gemini_api_key';
 export const GEMINI_TRANSCRIPTION_MODEL = 'gemini-flash-latest';
 export const GEMINI_GENERATION_MODEL = 'gemini-flash-latest';
+export const GEMINI_MAX_BODY_BYTES = 2 * 1024 * 1024;
+// Leaves headroom under the proxy's 2 MiB JSON body cap after base64 + prompt envelope.
+export const MAX_AUDIO_RAW_BYTES = 1_500_000;
 
 const defaultContext = {
   getCurrentIndex: () => 0,
@@ -50,10 +53,79 @@ let activeVoiceMode = null;
 let voiceProcessing = false;
 let recordingCapTimer = null;
 let voiceFallbackToastId = null;
+let recordingBytes = 0;
+let recordingSizeLimited = false;
+let retainedVoiceTake = null;
 
-// Netlify function payloads cap at 6MB; ~5 minutes of Opus stays safely under.
+// Netlify function payloads cap at 2MB; ~5 minutes of Opus stays safely under
+// typical bitrates, but chunk bytes are measured so high-bitrate devices stop
+// with headroom instead of failing after recording.
 const MAX_RECORDING_MS = 5 * 60 * 1000;
 const MIN_RECORDING_BYTES = 1024;
+
+function typedRequestError(message, code, retryable = false) {
+  const error = new Error(message);
+  error.code = code;
+  error.retryable = retryable;
+  return error;
+}
+
+export function assertVoiceTakeFits(audioBlob) {
+  if (!audioBlob || typeof audioBlob.size !== 'number') return;
+  if (audioBlob.size > MAX_AUDIO_RAW_BYTES) {
+    throw typedRequestError(
+      `This take is ${Math.round(audioBlob.size / 1024)} KB — over the ${Math.round(MAX_AUDIO_RAW_BYTES / 1024)} KB cap for the 2 MB request limit. Download it or record a shorter take.`,
+      'VOICE_TAKE_TOO_LARGE',
+      false
+    );
+  }
+}
+
+export function getRetainedVoiceTake() {
+  return retainedVoiceTake;
+}
+
+function retainVoiceTake(blob) {
+  retainedVoiceTake = blob || null;
+  return retainedVoiceTake;
+}
+
+export function downloadRetainedVoiceTake(blob = retainedVoiceTake) {
+  if (
+    !blob ||
+    typeof document === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return false;
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const type = String(blob.type || '');
+    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    link.href = url;
+    link.download = `slideomatic-voice-take.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isConfiguredStaticHosting() {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const { protocol, hostname, port } = window.location;
+  if (typeof window.__SLIDEOMATIC_DIRECT_GEMINI__ === 'boolean') {
+    return window.__SLIDEOMATIC_DIRECT_GEMINI__;
+  }
+  if (protocol === 'file:') return true;
+  const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
+  return local && port !== '8888';
+}
 
 function setVoiceContext(partialContext = {}) {
   voiceContext = { ...defaultContext, ...partialContext };
@@ -68,44 +140,84 @@ export function getGeminiApiKey() {
 }
 
 // Route Gemini calls through our Netlify proxy so the SHARED app key stays
-// server-side. If the visitor pasted their own key, it's sent as `userKey` and
-// the proxy uses theirs instead. Returns the raw fetch Response so existing
-// callers keep using response.ok / response.json() unchanged.
+// server-side. If a personal key is saved, it is sent as `userKey` (billing
+// source stays fixed for this call). Direct calls happen ONLY on deliberately
+// configured static hosting, use the header key (never a URL parameter), and
+// ambiguous network failures are never auto-replayed.
 const GEMINI_PROXY_URL = '/.netlify/functions/gemini';
 export async function callGemini(model, payload, { signal } = {}) {
+  const keySnapshot = getGeminiApiKey();
   let passportToken = '';
   try {
     passportToken = (localStorage.getItem('softstack_passport_token') || '').trim();
   } catch {
     passportToken = '';
   }
-  const response = await fetch(GEMINI_PROXY_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(passportToken ? { Authorization: `Bearer ${passportToken}` } : {}),
-    },
-    signal,
-    body: JSON.stringify({ model, payload, userKey: getGeminiApiKey() || undefined }),
-  }).catch(() => null);
+  const bodyString = JSON.stringify({
+    model,
+    payload,
+    userKey: keySnapshot || undefined,
+  });
+  const bodyBytes = new TextEncoder().encode(bodyString).length;
+  if (bodyBytes > GEMINI_MAX_BODY_BYTES) {
+    throw typedRequestError(
+      `Request is ${Math.round(bodyBytes / 1024)} KB — over the 2 MB limit. Use a shorter recording or smaller payload.`,
+      'GEMINI_BODY_TOO_LARGE',
+      false
+    );
+  }
+
+  let response;
+  try {
+    response = await fetch(GEMINI_PROXY_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(passportToken ? { Authorization: `Bearer ${passportToken}` } : {}),
+      },
+      signal,
+      body: bodyString,
+    });
+  } catch (error) {
+    const aborted =
+      error?.name === 'AbortError' || error?.name === 'TimeoutError' || Boolean(signal?.aborted);
+    throw typedRequestError(
+      aborted
+        ? 'Request cancelled or timed out.'
+        : 'Could not reach the AI proxy. The request may already have been received, so it will not retry automatically — try again yourself if needed.',
+      aborted ? 'REQUEST_ABORTED' : 'PROXY_NETWORK_AMBIGUOUS',
+      true
+    );
+  }
 
   if (response && response.status !== 404) return response;
+  if (!isConfiguredStaticHosting()) return response;
+  if (!keySnapshot) return response;
 
-  // Static hosting and `npm run dev` have no Netlify functions: when the
-  // visitor pasted their own key, go direct instead of dying on a 404
-  const key = getGeminiApiKey();
-  if (!key) {
-    return response || fetch(GEMINI_PROXY_URL, { method: 'POST' });
+  try {
+    return await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': keySnapshot,
+        },
+        signal,
+        body: JSON.stringify(payload),
+      }
+    );
+  } catch (error) {
+    const aborted =
+      error?.name === 'AbortError' || error?.name === 'TimeoutError' || Boolean(signal?.aborted);
+    throw typedRequestError(
+      aborted
+        ? 'Request cancelled or timed out locally.'
+        : 'Could not reach Google directly. The request may already have been received, so it will not retry automatically.',
+      aborted ? 'REQUEST_ABORTED' : 'DIRECT_NETWORK_AMBIGUOUS',
+      true
+    );
   }
-  return fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
-      body: JSON.stringify(payload),
-    }
-  );
 }
 
 export function isVoiceBusy() {
@@ -146,20 +258,26 @@ export async function startSpeechCapture({ onStop, onError } = {}) {
   const mimeType = getPreferredAudioMimeType();
   const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const chunks = [];
+  let recordedBytes = 0;
 
   const stopTracks = () => {
     stream.getTracks().forEach((track) => track.stop());
   };
 
   recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) {
-      chunks.push(event.data);
+    if (!event.data || event.data.size <= 0) return;
+    if (recordedBytes + event.data.size > MAX_AUDIO_RAW_BYTES) {
+      if (recorder.state !== 'inactive') recorder.stop();
+      return;
     }
+    chunks.push(event.data);
+    recordedBytes += event.data.size;
   };
 
   recorder.onstop = async () => {
     stopTracks();
     const audioBlob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+    retainVoiceTake(audioBlob);
     if (typeof onStop === 'function') {
       await onStop(audioBlob);
     }
@@ -188,6 +306,8 @@ export async function startSpeechCapture({ onStop, onError } = {}) {
 export async function transcribeSpeechToText(audioBlob, options = {}) {
   const context = getVoiceContext();
   ensureApiKeyOrThrow(context);
+  retainVoiceTake(audioBlob);
+  assertVoiceTakeFits(audioBlob);
   const base64Audio = await blobToBase64(audioBlob);
   const audioData = base64Audio.split(',')[1];
   const prompt = options.prompt || buildCleanTranscriptionPrompt();
@@ -286,18 +406,28 @@ export async function startVoiceRecording(mode) {
 
     mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     audioChunks = [];
+    recordingBytes = 0;
+    recordingSizeLimited = false;
     mediaStream = stream;
     activeVoiceMode = mode;
 
     mediaRecorder.ondataavailable = (event) => {
-      if (event.data.size > 0) {
-        audioChunks.push(event.data);
+      if (!event.data || event.data.size <= 0) return;
+      if (recordingBytes + event.data.size > MAX_AUDIO_RAW_BYTES) {
+        recordingSizeLimited = true;
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.stop();
+        }
+        return;
       }
+      audioChunks.push(event.data);
+      recordingBytes += event.data.size;
     };
 
     mediaRecorder.onstop = async () => {
       const currentMode = activeVoiceMode || mode;
       const audioBlob = new Blob(audioChunks, { type: mimeType || 'audio/webm' });
+      retainVoiceTake(audioBlob);
       voiceProcessing = true;
       try {
         if (audioBlob.size < MIN_RECORDING_BYTES) {
@@ -305,6 +435,12 @@ export async function startVoiceRecording(mode) {
           const context = getVoiceContext();
           context.showHudStatus('Nothing recorded — hold the mic a moment longer', 'warning');
         } else {
+          if (recordingSizeLimited) {
+            getVoiceContext().showHudStatus(
+              'Recording reached the 2 MB request cap — using the take that fits',
+              'warning',
+            );
+          }
           await processVoiceToSlide(audioBlob);
         }
       } finally {
@@ -369,6 +505,8 @@ function cleanupVoiceRecording({ resetButton = true } = {}) {
   }
   mediaRecorder = null;
   audioChunks = [];
+  recordingBytes = 0;
+  recordingSizeLimited = false;
   isRecording = false;
   if (resetButton && activeVoiceMode) {
     updateVoiceUI(activeVoiceMode, 'idle');
@@ -430,7 +568,9 @@ function updateVoiceUI(mode, state) {
 
 export async function processVoiceToSlide(audioBlob) {
   const context = getVoiceContext();
+  retainVoiceTake(audioBlob);
   try {
+    assertVoiceTakeFits(audioBlob);
     debug('Processing audio with Gemini');
     const uiStart = performance.now();
 
@@ -494,8 +634,14 @@ export async function processVoiceToSlide(audioBlob) {
     debug('Slide created and inserted');
   } catch (error) {
     console.error('Error processing voice:', error);
-    context.showHudStatus(error.message, 'error');
-    setTimeout(context.hideHudStatus, 4000);
+    const message = error?.message || 'Could not process that take — try again';
+    const options = {
+      actionLabel: 'Download take',
+      duration: 9000,
+      onAction: () => downloadRetainedVoiceTake(audioBlob),
+    };
+    context.showHudStatus(message, 'error', options);
+    setTimeout(context.hideHudStatus, 5000);
   }
 }
 

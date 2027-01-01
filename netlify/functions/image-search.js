@@ -32,13 +32,18 @@ function interleave(lists) {
   return merged;
 }
 
-async function searchPexels(query, page) {
+const PROVIDER_TIMEOUT_MS = (() => {
+  const parsed = Number(process.env.IMAGE_SEARCH_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed >= 1000 ? parsed : 15_000;
+})();
+
+async function searchPexels(query, page, signal) {
   const key = process.env.PEXELS_API_KEY;
   if (!key) return [];
   const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=${PER_PAGE}&page=${page}`;
-  const res = await fetch(url, { headers: { Authorization: key } });
+  const res = await fetch(url, { headers: { Authorization: key }, signal });
   if (!res.ok) {
-    throw new Error(`Pexels ${res.status}`);
+    throw new Error(`Pexels request failed (${res.status})`);
   }
   const data = await res.json();
   return (data.photos || []).map((p) => ({
@@ -56,15 +61,16 @@ async function searchPexels(query, page) {
 
 // Unsplash slot — dormant until UNSPLASH_ACCESS_KEY is set. Same normalized
 // shape as Pexels so the client never has to branch on source.
-async function searchUnsplash(query, page) {
+async function searchUnsplash(query, page, signal) {
   const key = process.env.UNSPLASH_ACCESS_KEY;
   if (!key) return [];
   const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=${PER_PAGE}&page=${page}`;
   const res = await fetch(url, {
     headers: { Authorization: `Client-ID ${key}`, 'Accept-Version': 'v1' },
+    signal,
   });
   if (!res.ok) {
-    throw new Error(`Unsplash ${res.status}`);
+    throw new Error(`Unsplash request failed (${res.status})`);
   }
   const data = await res.json();
   return (data.results || []).map((p) => ({
@@ -103,26 +109,30 @@ export async function handler(event) {
   }
   const page = Number.isInteger(body.page) && body.page > 0 ? body.page : 1;
 
-  // Same door as the Gemini proxy: this one holds PEXELS_API_KEY. There is no
-  // bring-your-own variant here, so the house always pays.
-  const blocked = await guardSpend(event, headers, true);
-  if (blocked) return blocked;
-
   const activeProviders = [];
-  if (process.env.PEXELS_API_KEY) activeProviders.push(searchPexels);
-  if (process.env.UNSPLASH_ACCESS_KEY) activeProviders.push(searchUnsplash);
+  if (process.env.PEXELS_API_KEY) activeProviders.push({ name: 'Pexels', fn: searchPexels });
+  if (process.env.UNSPLASH_ACCESS_KEY) activeProviders.push({ name: 'Unsplash', fn: searchUnsplash });
 
   if (activeProviders.length === 0) {
     return {
       statusCode: 503,
       headers,
       body: JSON.stringify({
-        error: { message: 'Photo search is not configured on this server yet.' },
+        error: { message: 'Photo search is not configured on this server yet.', code: 'SEARCH_NOT_CONFIGURED' },
       }),
     };
   }
 
-  const settled = await Promise.allSettled(activeProviders.map((fn) => fn(query, page)));
+  // Same door as the Gemini proxy: this one holds stock provider keys. Charge
+  // one weighted unit per provider queried in parallel.
+  const blocked = await guardSpend(event, headers, true, {
+    weight: activeProviders.length,
+    operation: 'image-search',
+  });
+  if (blocked) return blocked;
+
+  const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
+  const settled = await Promise.allSettled(activeProviders.map((provider) => provider.fn(query, page, signal)));
 
   const lists = [];
   const providerErrors = [];
@@ -130,7 +140,7 @@ export async function handler(event) {
     if (result.status === 'fulfilled') {
       lists.push(result.value);
     } else {
-      providerErrors.push(String(result.reason?.message || result.reason));
+      providerErrors.push(String(result.reason?.message || result.reason).slice(0, 120));
     }
   }
 
@@ -141,7 +151,12 @@ export async function handler(event) {
       statusCode: 502,
       headers,
       body: JSON.stringify({
-        error: { message: `Photo search failed: ${providerErrors.join('; ')}` },
+        error: {
+          message: 'Photo search providers did not respond. Try again shortly.',
+          code: 'SEARCH_UPSTREAM_FAILED',
+          retryable: true,
+        },
+        warnings: providerErrors,
       }),
     };
   }

@@ -217,7 +217,7 @@
             <form class="settings-field" onsubmit="event.preventDefault();">
               <label class="settings-field__label" for="gemini-api-key">
                 Gemini API Key
-                <span class="settings-field__hint">Optional personal key for unlimited voice dictation, slide drafting, and image helpers — stored locally in the browser.</span>
+                <span class="settings-field__hint">Saved in this browser. Sent through Slide-o-Matic to Google when used. Provider quotas and charges apply.</span>
               </label>
               <div class="settings-field__input-group">
                 <input
@@ -244,6 +244,7 @@
                 </button>
               </div>
               <div class="settings-field__status" id="api-key-status" role="status" aria-live="polite"></div>
+              <p class="settings-field__hint" id="ai-billing-source" role="status">Billing source: shared house quota (daily limit applies). Voice recordings, prompts and selected images go through Slide-o-Matic to Google for processing.</p>
             </form>
             <div class="settings-help">
               <p><strong>Personal Gemini key</strong></p>
@@ -254,7 +255,7 @@
                 </a>,
                 create a key, paste it here, then hit Save and Test.
               </p>
-              <p class="settings-help__note">Keys stay in local browser storage and only talk to Gemini.</p>
+              <p class="settings-help__note">A saved key stays in this browser and is sent through Slide-o-Matic to Google when used. Voice recordings, prompts and selected slide images are processed by Google; provider quotas and charges apply. Remove the key at any time with Clear Key.</p>
             </div>
           </div>
         </div>
@@ -569,7 +570,7 @@
           </button>
         </div>
         <p class="cheat-console__hint" id="cheat-console-hint">
-          Describe an idea in plain language to draft a single slide or an 8-slide starter deck. Optional personal key in <strong>Deck settings (S)</strong> unlocks unlimited runs.
+          Describe an idea in plain language to draft a single slide or an 8-slide starter deck. Voice recordings, prompts and selected images go through Slide-o-Matic to Google for processing. A personal key in <strong>Deck settings (S)</strong> bills requests to your own Google quota.
         </p>
         <div class="cheat-console__prompt-wrap">
           <textarea

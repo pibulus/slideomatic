@@ -112,7 +112,7 @@ See `SCHEMA_EXAMPLE.json` for a deck-format reference.
 ## AI + Voice
 
 - All Gemini calls route through the server-side proxy (`netlify/functions/gemini.js`), which falls back to the shared app key (`GEMINI_API_KEY` env var) so AI features work without any setup.
-- A visitor's own key (Settings, stored in browser localStorage) is passed through as `userKey` and takes precedence — their quota, their risk.
+- A visitor's own key (Settings, stored in browser localStorage) is passed through the proxy as `userKey` and takes precedence — their quota, their bill. Direct requests use the `x-goog-api-key` header and only run on deliberately configured static hosting; the billing source is fixed for the call and ambiguous failures are not auto-replayed.
 - Text generation and transcription use the rolling `gemini-flash-latest` alias; image generation uses `gemini-3.1-flash-image` (allow-listed in the proxy).
 - AI image and graph helpers use Gemini generation endpoints through `image-ai.js`.
 - The cheat console opens with `666` or `696969`, then can generate a single slide or an 8-slide starter deck.

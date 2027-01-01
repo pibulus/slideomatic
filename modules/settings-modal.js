@@ -26,6 +26,7 @@ export function openSettingsModal() {
     modal.classList.add('is-open');
     modal.setAttribute('aria-hidden', 'false');
     setupSettingsModalListeners();
+    updateBillingSourceStatus();
     
     // Focus management
     focusFirstElement(modal);
@@ -100,6 +101,14 @@ export function setupSettingsModalListeners() {
   }
 }
 
+function updateBillingSourceStatus() {
+  const status = document.getElementById('ai-billing-source');
+  if (!status) return;
+  status.textContent = getGeminiApiKey()
+    ? 'Billing source: personal Gemini key saved in this browser. Sent through Slide-o-Matic to Google when used; provider quotas and charges apply.'
+    : 'Billing source: shared house quota (daily limit applies). Audio, prompts and selected images go through Slide-o-Matic to Google for processing.';
+}
+
 function saveApiKey() {
   const input = /** @type {HTMLInputElement} */ (document.getElementById('gemini-api-key'));
   const key = input.value.trim();
@@ -108,7 +117,8 @@ function saveApiKey() {
     try {
       localStorage.setItem(STORAGE_KEY_API, key);
       window.dispatchEvent(new CustomEvent('slideomatic:apikey-changed'));
-      showApiKeyStatus('success', '✓ API key saved');
+      updateBillingSourceStatus();
+      showApiKeyStatus('success', '✓ API key saved in this browser');
     } catch (error) {
       console.warn('Failed to store API key:', error);
       showApiKeyStatus('error', 'Could not save key. Browser storage may be full or in private mode.');
@@ -201,7 +211,8 @@ function clearApiKey() {
   window.dispatchEvent(new CustomEvent('slideomatic:apikey-changed'));
   const input = /** @type {HTMLInputElement} */ (document.getElementById('gemini-api-key'));
   if (input) input.value = '';
-  showApiKeyStatus('info', 'Key cleared');
+  updateBillingSourceStatus();
+  showApiKeyStatus('info', 'Key removed — using the shared house quota');
 }
 
 function toggleApiKeyVisibility() {

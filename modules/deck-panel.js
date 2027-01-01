@@ -195,6 +195,6 @@ export function refreshAiStatus(context = {}) {
     hasKey = false;
   }
   status.textContent = hasKey
-    ? 'Personal key connected. Speak or type to draft slides or a starter deck.'
-    : 'Speak or type an idea to draft a slide or starter deck.';
+    ? 'Personal key saved in this browser — requests bill to your Google account. Speak or type to draft.'
+    : 'House quota (shared daily limit). Speak or type to draft slides or a starter deck.';
 }

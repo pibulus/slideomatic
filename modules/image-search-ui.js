@@ -133,6 +133,7 @@ async function runSearch(query) {
         'Content-Type': 'application/json',
         ...(passportToken ? { Authorization: `Bearer ${passportToken}` } : {}),
       },
+      signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({ query, page: 1 }),
     });
     const data = await res.json().catch(() => null);

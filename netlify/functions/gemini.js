@@ -26,25 +26,40 @@ const ALLOWED_MODELS = new Set([
   'gemini-2.5-flash',
 ]);
 
-// transient 503/429 backoff so a busy model degrades to a slight delay
-async function withRetry(fn, tries = 3, baseMs = 600) {
-  let lastErr;
-  for (let i = 0; i < tries; i++) {
-    try {
-      const res = await fn();
-      if (res.status === 503 || res.status === 429) {
-        if (i === tries - 1) return res;
-        await new Promise((r) => setTimeout(r, baseMs * 2 ** i));
-        continue;
-      }
-      return res;
-    } catch (err) {
-      lastErr = err;
-      if (i === tries - 1) throw err;
-      await new Promise((r) => setTimeout(r, baseMs * 2 ** i));
-    }
+const IMAGE_MODELS = new Set(['gemini-3.1-flash-image', 'gemini-2.5-flash-image']);
+const UPSTREAM_TIMEOUT_MS = (() => {
+  const parsed = Number(process.env.GEMINI_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed >= 1000 ? parsed : 45_000;
+})();
+const RETRY_DELAY_MS = (() => {
+  const parsed = Number(process.env.GEMINI_RETRY_DELAY_MS);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 600;
+})();
+const SAFE_RETRY_STATUSES = new Set([429, 503]);
+const MAX_UPSTREAM_ATTEMPTS = 2;
+
+function upstreamError(headers, statusCode, message, code, retryable) {
+  return {
+    statusCode,
+    headers,
+    body: JSON.stringify({ error: { message, code, retryable } }),
+  };
+}
+
+function mapUpstreamFailure(headers, status) {
+  if (status === 400) {
+    return upstreamError(headers, status, 'Gemini rejected the request.', 'INVALID_REQUEST', false);
   }
-  throw lastErr;
+  if (status === 401 || status === 403) {
+    return upstreamError(headers, status, 'Gemini rejected the request or credential.', 'UPSTREAM_AUTH', false);
+  }
+  if (status === 429) {
+    return upstreamError(headers, status, 'Gemini rate limit reached. Try again shortly.', 'RATE_LIMITED', true);
+  }
+  if (status >= 500) {
+    return upstreamError(headers, status, 'Gemini is unavailable right now.', 'UPSTREAM_UNAVAILABLE', true);
+  }
+  return upstreamError(headers, status, 'Gemini request failed.', 'UPSTREAM_ERROR', false);
 }
 
 export async function handler(event) {
@@ -90,8 +105,11 @@ export async function handler(event) {
     };
   }
 
-  // Origin check + daily budgets, charged only when the HOUSE key is paying.
-  const blocked = await guardSpend(event, headers, !visitorKey);
+  // Origin check + atomic weighted daily budgets, charged only when the HOUSE key is paying.
+  const blocked = await guardSpend(event, headers, !visitorKey, {
+    weight: IMAGE_MODELS.has(model) ? 4 : 1,
+    operation: 'gemini',
+  });
   if (blocked) return blocked;
 
   // Clamp expensive generation knobs when the shared house key is paying.
@@ -115,50 +133,83 @@ export async function handler(event) {
     return cloned;
   })();
 
-  try {
-    const res = await withRetry(() =>
-      fetch(`${GEMINI_BASE}/${model}:generateContent`, {
+  const startedAt = Date.now();
+  const deadline = startedAt + UPSTREAM_TIMEOUT_MS;
+  let res = null;
+
+  for (let attempt = 0; attempt < MAX_UPSTREAM_ATTEMPTS; attempt += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return upstreamError(
+        headers,
+        504,
+        'Gemini timed out before answering — check before retrying to avoid a duplicate run.',
+        'UPSTREAM_TIMEOUT',
+        true
+      );
+    }
+    try {
+      res = await fetch(`${GEMINI_BASE}/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify(safePayload),
-      })
-    );
-    const text = await res.text();
-
-    // On success, pass Gemini's native JSON straight through to the client parser.
-    if (res.ok) {
-      return { statusCode: res.status, headers, body: text };
+        signal: AbortSignal.timeout(remaining),
+      });
+    } catch (err) {
+      // A thrown fetch after dispatch is ambiguous: the provider may already
+      // have accepted the generation. Never auto-replay it.
+      const aborted = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      return upstreamError(
+        headers,
+        aborted ? 504 : 502,
+        aborted
+          ? 'Gemini timed out before answering — check before retrying to avoid a duplicate run.'
+          : 'Could not reach Gemini. The request was not retried automatically to avoid a duplicate run.',
+        aborted ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_NETWORK',
+        true
+      );
     }
 
-    // On failure Google sometimes returns an HTML error page. The client does
-    // response.json().catch(() => null), so raw HTML becomes a silent null and
-    // masks the real error. Guarantee a consistent JSON error shape instead.
-    let message = text;
-    try {
-      const parsed = JSON.parse(text);
-      const detail = parsed?.error?.message || parsed?.error || text;
-      message = typeof detail === 'string' ? detail : JSON.stringify(detail);
-    } catch {
-      // non-JSON (e.g. HTML) — keep the raw text
-      message = text;
+    if (res.ok) break;
+    if (SAFE_RETRY_STATUSES.has(res.status) && attempt === MAX_UPSTREAM_ATTEMPTS - 1) {
+      break;
     }
-    message = String(message).slice(0, 500);
-    // Nest under error.message so existing clients that read
-    // `error.error?.message` surface the real reason instead of a generic fallback.
-    return {
-      statusCode: res.status,
-      headers,
-      body: JSON.stringify({
-        error: { message: `Gemini request failed (${res.status}): ${message}` },
-      }),
-    };
-  } catch (err) {
-    // Same nested shape as the failure path above so clients reading
-    // error.error?.message get a real reason on a 502 too.
-    return {
-      statusCode: 502,
-      headers,
-      body: JSON.stringify({ error: { message: 'Proxy failed: ' + String(err?.message || err) } }),
-    };
+    if (SAFE_RETRY_STATUSES.has(res.status)) {
+      // 429/503 are definitive non-acceptance; retry once within the deadline.
+      try {
+        await res.body?.cancel?.();
+      } catch {
+        // ignore body cancel failures
+      }
+      const wait = Math.min(RETRY_DELAY_MS, Math.max(0, deadline - Date.now() - 50));
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      continue;
+    }
+    break;
   }
+
+  if (!res) {
+    return upstreamError(headers, 502, 'Could not reach Gemini.', 'UPSTREAM_NETWORK', true);
+  }
+
+  if (res.ok) {
+    try {
+      const text = await res.text();
+      return { statusCode: res.status, headers, body: text };
+    } catch (err) {
+      const aborted = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      return upstreamError(
+        headers,
+        aborted ? 504 : 502,
+        aborted
+          ? 'Gemini timed out while answering — check before retrying to avoid a duplicate run.'
+          : 'Gemini connection dropped while answering — check before retrying.',
+        aborted ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_NETWORK',
+        true
+      );
+    }
+  }
+
+  console.warn(`[gemini] upstream request failed with status ${res.status}`);
+  return mapUpstreamFailure(headers, res.status);
 }

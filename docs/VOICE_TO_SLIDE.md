@@ -122,9 +122,9 @@ Use natural language: "Quote slide that says X by Y" or "Add a quote from..."
 
 ## Privacy & Cost
 
-**Privacy**: Audio is sent to Google's Gemini API for processing. Not stored anywhere.
+**Privacy**: Audio recordings, prompts, selected slide text and images are sent through Slide-o-Matic's proxy to Google's Gemini API for processing. Provider retention terms apply; do not describe this as "not stored anywhere". A saved personal key stays in this browser and is forwarded through the proxy as the billing key.
 
-**Cost**: Generation and transcription use the rolling `gemini-flash-latest` alias via the server-side proxy. Without a personal key the shared app key covers usage; with your own key (Settings), your API usage shows in Google AI Studio.
+**Cost**: Generation and transcription use rolling aliases (`gemini-flash-latest`, and `gemini-3.1-flash-image` for image helpers) through the server-side proxy. Without a personal key the shared house quota covers usage with daily limits; with your own key (Settings), provider quotas and charges apply to your Google account and usage shows in Google AI Studio. Remove your key with Clear Key at any time. Static hosting may use a deliberately configured direct mode with the same personal key; ambiguous network failures are never retried automatically.
 
 ## Post-v1 Ideas
 
