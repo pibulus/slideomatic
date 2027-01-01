@@ -15,11 +15,12 @@ One canonical Passport across the SoftStack fleet. One 4-word passkey mints the 
 3. **Cross-Fleet `codeHash` & Stamp Ledger Parity.**
    - Every server and Worker MUST derive the internal `codeHash` identically using `hashCodeAsync(code, secret)` (`HMAC-SHA256(secret, normalizedCode)`, minimum 32-char `SOFTSTACK_PASSPORT_SECRET`) — **never** bare SHA-256.
    - The Edge Stamp Ledger shard ID is `HMAC-SHA256(secret, "softstack-stamp-ledger:" + codeHash)` (`stampLedgerIdForCodeHash`), so paid backends (`ledger.js`), free vault apps, and the `madebypablo.app` showcase all converge on the exact same stamp book.
-4. **One Single-Mode Card — Zero Legacy Props.**
-   - Preview (`isPreview: true`, meaning **no owned 4-word phrase yet**): front-only holo specimen using canonical `PREVIEW_PHRASE` / `PREVIEW_SEED`. **Zero QR code, zero flip button.**
-   - Unlocked (`isPreview: false`): two-faced 3D flippable card:
-     - **Front:** Arcade craft (metallic EMV gold chip, diagonal security hatch, subtle foil seal, larger avatar), plain 4-word passkey right on front (tap to copy), minted-on-card `termLabel` / `statusLabel`, and bottom-right `QR ↻` (`≥44×44px`) flip pill.
-     - **Back:** Dark charcoal ink plate with magnetic stripe, barcode hairline, scannable pairing QR on warm `#fffef7` quiet-zone tile, plain 4-word passkey, and shared bottom row with **earned-only inline-SVG mascot Visa Stamps** (`stamps.js`) + `Front ↻`.
+4. **One Single-Mode Card — Zero Legacy Props (v2.1 collectible split).**
+   - Preview (`isPreview: true`, meaning **no owned 4-word phrase yet**): front-only holo specimen using canonical `PREVIEW_PHRASE` / `PREVIEW_SEED`, meta **"Sample card · Shuffle look"**. **Zero QR code, zero flip button, zero key material.**
+   - Unlocked (`isPreview: false`): two-faced 3D flippable card + deliberate **Pair device** sheet:
+     - **Front (safe to photograph):** Arcade craft (metallic EMV gold chip, diagonal security hatch, subtle foil seal, larger avatar), name, current app + sync state (`termLabel` / `statusLabel`), `Stamps ↻` and `Pair device` actions. Never prints the four words or QR.
+     - **Back (safe to photograph):** Dark obsidian plate with magnetic stripe, barcode hairline, and the **earned-only inline-SVG mascot Visa Stamps** (`stamps.js`) across the whole back + `Front ↻`. The first earned stamp lands slightly crooked. Never prints the four words or QR.
+     - **Pair device (`[data-passport-pair-toggle]`):** controller-opened sheet that injects the scannable pairing QR + plain four words on demand (tap to copy) with "Same key, separate collections. Keep these words private."; Close / Escape / backdrop closes back to the card and clears the secret nodes. Static card HTML carries zero phrase/QR.
    - Legacy `revealed`, `showQr`, `face`, masked dots, and ghost-seal modes are deleted.
 5. **Enforce Wrappers & Pixels — Never Trust File Hashes Alone.**
    - `scripts/vendor.mjs` vendors all 15 canonical files + `manifest.json`, syncs `passport-card.css` where configured, and updates `EXPECTED_MANIFEST_SHA256` (failing loud on missing pin files).
@@ -39,7 +40,7 @@ One canonical Passport across the SoftStack fleet. One 4-word passkey mints the 
 | `avatar.js` | DiceBear + custom avatar upload/compress (imported directly by wrappers, excluded from `index.js` so server callers stay lean) |
 | `card.html.js` | Pure single-mode markup builder (`renderMembershipCard`, `renderPassportChip`, `cardStyleFor`) |
 | `card.css` | Self-contained stylesheet (Arcade craft, Safari-safe 3D flip, canonical `<=430px` budget, `.passport-chip`) |
-| `controller.js` | Framework-safe `mountPassportCard(host, props, callbacks)` → `{ update, flip, shuffleSkin, setCopied, getCardEl, destroy }`, plus opt-in Stamp Book sync via an explicit `stampBookUrl` (implicit public-ledger sync is disabled so recovery words stay local) |
+| `controller.js` | Framework-safe `mountPassportCard(host, props, callbacks)` → `{ update, flip, shuffleSkin, setCopied, getCardEl, destroy }`, deliberate Pair device open/close (Escape/Close/backdrop; injects QR + four words on open, clears on close), plus opt-in Stamp Book sync via explicit allow-listed `stampBookUrl` — public phrase-ledger URLs are blocked and default sync is off (`isPublicPhraseLedgerUrl`) |
 | `passkey-input.js` | Shared 4-word input formatter (`applyPasskeyInputEvent`, `normalizePasskeySubmit`) with live hyphenation, paste cleanup, and 4-word cap |
 | `server-crypto.js` | Web Crypto HMAC-SHA256 `hashCodeAsync`, `hashPasskeyPhraseAsync`, `deriveLicenseCodeFromPhrase`, and AES-256-GCM `sealCheckoutPhraseAsync` / `openCheckoutPhraseAsync` for Bring Your 4 Words |
 | `ledger.js` | Edge Stamp Ledger client (`stampLedgerIdForCodeHash`, `grantPassportStamp`, `movePassportStamp`, `readPassportStamps`) with HMAC-signed requests and 1.5s fail-open timeout |
@@ -55,7 +56,7 @@ One canonical Passport across the SoftStack fleet. One 4-word passkey mints the 
 One Passport travels seamlessly across every app in the fleet:
 
 - **Bring Your 4 Words (New Purchase):** Paid apps accept an optional existing 4-word passkey at checkout, seal it with `sealCheckoutPhraseAsync` (AES-256-GCM, 32+ char secret) into the pending checkout, and mint the paid pass under those exact 4 words on Square webhook completion. Decrypt failure fails closed (`conflict`), never silently minting random words.
-- **Unify Apps (Rekey Existing Pass):** Paid apps expose atomic rekey endpoints (`POST /api/passport/rekey`, `POST /api/supporter/rekey`, `rekey-passport`) that move entitlements to another SoftStack app's 4 words, retire the old words/tokens, and call `movePassportStamp` on the Edge Stamp Ledger. Free vault apps (`daysay`, `slideomatic`) migrate encrypted vaults and clear tombstones. Recovery words stay local: client apps do not notify `/v1/public/stamps` with phrases.
+- **Unify Apps (Rekey Existing Pass):** Paid apps expose atomic rekey endpoints (`POST /api/passport/rekey`, `POST /api/supporter/rekey`, `rekey-passport`) that move entitlements to another SoftStack app's 4 words, retire the old words/tokens, and call `movePassportStamp` on the Edge Stamp Ledger. Free vault apps (`daysay`, `slideomatic`) migrate encrypted vaults, clear tombstones, and notify `/v1/public/stamps` with `fromPhrase`.
 - **Edge Stamp Ledger (`worker/` → `https://passport-stamps.pibulus.workers.dev`):**
   - **Signed backend routes:** `POST /v1/stamps/grant`, `POST /v1/stamps/move`, `POST /v1/stamps/list` (HMAC-SHA256 authenticated with `SOFTSTACK_PASSPORT_SECRET`, ±5m/60s skew window).
   - **Origin-gated public bridge (`POST /v1/public/stamps`):** Serves client-only free apps (`daysay.app`, `slideomatic.app`, `arcade`) and `madebypablo.app` without exposing the shared secret. Enforces strict fleet `Origin` allowlist, per-IP rate limiting (60/15m), 512-byte body cap, and origin-bound free self-stamping (`daysay`, `slideomatic`, `arcade` only — paid stamps are strictly read-only on this endpoint).

@@ -116,7 +116,8 @@ test('voice handoff shows the scrappy sentence beside three titles and retains t
 test('Passport sample copy, wording and collectible-face privacy', () => {
   const card = read('modules/softstack-passport/card.html.js');
   assert.ok(card.includes('Sample card · Shuffle look'));
-  assert.ok(card.includes('Four words hidden'));
+  assert.ok(card.includes('data-passport-pair-panel'));
+  assert.ok(card.includes('data-passport-pair-toggle'));
   assert.ok(!card.includes('4-word passkey'));
   assert.ok(!card.includes('4-WORD PASSKEY'));
   assert.ok(!card.includes('data-passport-phrase'));
@@ -139,7 +140,7 @@ test('Passport sample copy, wording and collectible-face privacy', () => {
     isPreview: false,
     qrImageUrl: 'data:image/png;base64,AA==',
   });
-  assert.ok(html.includes('Four words hidden'));
+  assert.ok(html.includes('data-passport-pair-toggle'));
   assert.ok(!html.includes(phrase), 'collectible face never prints the private four words');
   const preview = renderMembershipCard({
     skin,

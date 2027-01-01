@@ -1169,3 +1169,378 @@
 	font-weight: 700;
 	line-height: 1.3;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   v2.1 COLLECTIBLE SPLIT — status front · stamps back · deliberate Pair device
+   Front + back are safe to photograph; only the Pair device sheet reveals the
+   QR + four words (injected by controller on open, cleared on close).
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.passport-id-chip--status {
+	cursor: inherit;
+	pointer-events: none;
+}
+
+.passport-card .passport-id-chip--status .passport-meta {
+	white-space: normal;
+	overflow: visible;
+	text-overflow: clip;
+	line-height: 1.25;
+}
+
+.passport-front-actions {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 0.34rem;
+}
+
+.passport-card .passport-flip-btn,
+.passport-card .passport-pair-btn {
+	min-width: 0;
+	min-height: 44px;
+	padding: 0 0.56rem;
+	font-size: 0.62rem;
+	letter-spacing: 0.03em;
+}
+
+.passport-pair-btn {
+	appearance: none;
+	position: relative;
+	z-index: 4;
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.22rem;
+	border-radius: 0.72rem;
+	border: 1.5px solid rgba(30, 23, 20, 0.72);
+	background: #1e1714;
+	color: #fffef7;
+	font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+	font-weight: 900;
+	line-height: 1;
+	cursor: pointer;
+	touch-action: manipulation;
+	box-shadow: 0 2px 0 rgba(30, 23, 20, 0.34);
+	transition: transform 130ms ease, background-color 140ms ease, box-shadow 130ms ease;
+}
+
+.passport-pair-btn:hover {
+	background: #2c211b;
+	transform: translateY(-1px);
+	box-shadow: 0 3px 0 rgba(30, 23, 20, 0.38);
+}
+
+.passport-pair-btn:active {
+	transform: translateY(1px) scale(0.95);
+	box-shadow: 0 1px 0 rgba(30, 23, 20, 0.32);
+}
+
+.passport-pair-btn:focus-visible {
+	outline: 2.5px solid #1e1714;
+	outline-offset: 2px;
+}
+
+.passport-card[data-frame="terminal"] .passport-pair-btn {
+	background: var(--p-accent, #ffd24c);
+	color: #1e1714;
+	border-color: rgba(232, 255, 240, 0.46);
+}
+
+.passport-card[data-frame="terminal"] .passport-pair-btn:hover {
+	background: var(--p-accent, #ffd24c);
+	filter: brightness(1.06);
+}
+
+/* Back face: the stamps own the whole collectible side. */
+.passport-card-back {
+	padding: 1.02rem 1rem 0.7rem 1.02rem;
+	gap: 0.45rem;
+}
+
+.passport-card-back .passport-back-copy {
+	width: 100%;
+}
+
+.passport-card-back .passport-back-eyebrow,
+.passport-card-back .passport-back-name {
+	max-width: calc(100% - 4.4rem);
+}
+
+.passport-card-back .passport-back-side {
+	position: absolute;
+	top: 0.82rem;
+	right: 0.82rem;
+	z-index: 2;
+}
+
+.passport-card-back .passport-back-stamps-slot {
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	margin-top: 0.42rem;
+	margin-bottom: 0.24rem;
+}
+
+.passport-card-back .passport-stamps {
+	display: grid;
+	grid-template-columns: repeat(4, 44px);
+	gap: 0.4rem;
+	justify-content: start;
+	align-content: center;
+	width: 100%;
+}
+
+.passport-card-back .passport-stamps:has(> :nth-child(6)) {
+	grid-template-columns: repeat(4, 38px);
+	gap: 0.32rem;
+}
+
+.passport-card-back .passport-stamp {
+	width: 44px;
+	height: 44px;
+	padding: 4px;
+	border-radius: 10px;
+	border: 1px solid rgba(255, 254, 247, 0.3);
+	background: rgba(255, 254, 247, 0.13);
+	box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+}
+
+.passport-card-back .passport-stamps:has(> :nth-child(6)) .passport-stamp {
+	width: 38px;
+	height: 38px;
+	padding: 3.5px;
+	border-radius: 9px;
+}
+
+/* The first earned stamp lands with one slightly crooked ink impression. */
+.passport-card-back .passport-stamp:first-child {
+	transform: rotate(-4deg) translateY(1px);
+	box-shadow: 0 3px 7px rgba(0, 0, 0, 0.45);
+}
+
+.passport-back-empty-stamps {
+	font-size: 0.72rem;
+	font-weight: 600;
+	line-height: 1.35;
+	color: rgba(255, 254, 247, 0.68);
+}
+
+/* Deliberate Pair device sheet (controller injects QR + four words on open). */
+.passport-flip.is-pairing .passport-flip__inner {
+	pointer-events: none;
+}
+
+.passport-pair-panel {
+	position: absolute;
+	inset: 0;
+	z-index: 9;
+	display: none;
+	border-radius: var(--f-radius, 1.55rem);
+	background: rgba(12, 9, 7, 0.86);
+	-webkit-backdrop-filter: blur(3px);
+	backdrop-filter: blur(3px);
+	cursor: default;
+}
+
+.passport-flip.is-pairing .passport-pair-panel {
+	display: flex;
+}
+
+.passport-pair-sheet {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	padding: 0.68rem 0.85rem;
+	border-radius: inherit;
+	color: #fffef7;
+	text-align: center;
+	border: var(--f-border, 2px solid rgba(255, 254, 247, 0.36));
+	background:
+		radial-gradient(120% 100% at 8% 0%, var(--p-accent-22, rgba(255, 210, 76, 0.22)), transparent 58%),
+		linear-gradient(160deg, #1b1510, #120d0a 72%);
+	box-shadow: var(--f-shadow, 0 24px 48px rgba(30, 23, 20, 0.38));
+	overflow: hidden;
+}
+
+.passport-pair-head {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+
+.passport-pair-eyebrow {
+	font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+	font-size: 0.58rem;
+	font-weight: 900;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: var(--p-accent, #ffd24c);
+}
+
+.passport-pair-close {
+	appearance: none;
+	min-height: 32px;
+	padding: 0 0.58rem;
+	border-radius: 0.6rem;
+	border: 1.5px solid rgba(30, 23, 20, 0.72);
+	background: rgba(255, 254, 247, 0.92);
+	color: #1e1714;
+	font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+	font-size: 0.58rem;
+	font-weight: 900;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	cursor: pointer;
+	touch-action: manipulation;
+	box-shadow: 0 2px 0 rgba(0, 0, 0, 0.42);
+}
+
+.passport-pair-close:hover {
+	background: #fffef7;
+}
+
+.passport-pair-close:focus-visible,
+.passport-pair-phrase:focus-visible {
+	outline: 2px solid var(--p-accent, #ffd24c);
+	outline-offset: 2px;
+}
+
+.passport-pair-qr {
+	flex: 0 0 auto;
+	display: grid;
+	place-items: center;
+	width: 104px;
+	height: 104px;
+	padding: 0.26rem;
+	border-radius: 0.6rem;
+	background: #fffef7;
+	box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(30, 23, 20, 0.1);
+}
+
+.passport-pair-qr img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border-radius: 0.14rem;
+	object-fit: contain;
+}
+
+.passport-pair-qr-empty {
+	font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+	font-size: 0.72rem;
+	font-weight: 900;
+	letter-spacing: 0.1em;
+	color: rgba(30, 23, 20, 0.45);
+}
+
+.passport-pair-phrase {
+	appearance: none;
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 0.3rem;
+	max-width: 100%;
+	border: 1.5px solid rgba(255, 254, 247, 0.26);
+	border-radius: 0.55rem;
+	background: rgba(255, 254, 247, 0.1);
+	padding: 0.2rem 0.52rem;
+	color: #fffef7;
+	font-family: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+	font-size: 0.78rem;
+	font-weight: 800;
+	letter-spacing: 0.01em;
+	line-height: 1.24;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+	touch-action: manipulation;
+}
+
+.passport-pair-phrase:hover {
+	background: rgba(255, 254, 247, 0.16);
+}
+
+.passport-pair-phrase[hidden] {
+	display: none;
+}
+
+.passport-pair-copied {
+	display: none;
+	padding: 0.08rem 0.28rem;
+	border-radius: 0.26rem;
+	background: #059669;
+	color: #fffef7;
+	font-size: 0.56rem;
+	font-weight: 900;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+.passport-flip.is-copied .passport-pair-copied {
+	display: inline-block;
+}
+
+.passport-pair-note {
+	margin: 0;
+	font-size: 0.56rem;
+	font-weight: 600;
+	line-height: 1.3;
+	color: rgba(255, 254, 247, 0.7);
+}
+
+@media (max-width: 430px) {
+	.passport-card .passport-flip-btn,
+	.passport-card .passport-pair-btn {
+		padding: 0 0.4rem;
+		font-size: 0.56rem;
+	}
+
+	.passport-card-back .passport-stamps {
+		grid-template-columns: repeat(4, 36px);
+		gap: 0.3rem;
+	}
+
+	.passport-card-back .passport-stamps:has(> :nth-child(6)) {
+		grid-template-columns: repeat(4, 32px);
+		gap: 0.24rem;
+	}
+
+	.passport-card-back .passport-stamp,
+	.passport-card-back .passport-stamps:has(> :nth-child(6)) .passport-stamp {
+		width: 36px;
+		height: 36px;
+		padding: 3px;
+		border-radius: 8px;
+	}
+
+	.passport-card-back .passport-stamps:has(> :nth-child(6)) .passport-stamp {
+		width: 32px;
+		height: 32px;
+	}
+
+	.passport-pair-sheet {
+		padding: 0.5rem 0.7rem;
+		gap: 0.3rem;
+	}
+
+	.passport-pair-qr {
+		width: 84px;
+		height: 84px;
+	}
+
+	.passport-pair-phrase {
+		font-size: 0.66rem;
+	}
+
+	.passport-pair-note {
+		font-size: 0.5rem;
+	}
+}

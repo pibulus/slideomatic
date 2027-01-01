@@ -3,14 +3,19 @@
  *
  * Pure function: identity + resolved skin + display options in, HTML string out.
  * Single-mode contract:
- *   - Preview (`isPreview: true`): front-only holo specimen. ZERO QR, ZERO flip.
- *   - Unlocked (`isPreview: false`): two-faced 3D flippable card.
- *     - Front: Arcade craft (EMV gold chip, security hatch, foil seal, big avatar),
- *       masked four-word chip on front, minted term/status micro-stamp,
- *       and bottom-right `QR ↻` flip pill.
- *     - Back: Dark charcoal ink plate with metallic magnetic stripe, barcode
- *       texture, scannable pairing QR, masked four words, and shared bottom row
- *       with earned-only Visa Stamps + `Front ↻`.
+ *   - Preview (`isPreview: true`): front-only holo specimen. ZERO QR, ZERO flip,
+ *     ZERO key material.
+ *   - Unlocked (`isPreview: false`): two-faced 3D flippable card with a
+ *     deliberate Pair device sheet.
+ *     - Front (collectible, safe to photograph): Arcade craft (EMV gold chip,
+ *       security hatch, foil seal, big avatar), name, current app + sync state,
+ *       `Stamps ↻` and `Pair device` actions. Never prints the four words or QR.
+ *     - Back (collectible, safe to photograph): the Visa Stamps own the whole
+ *       back on the obsidian plate — earned-only mascot stamps, mag stripe,
+ *       barcode hairline, `Front ↻`. Never prints the four words or QR.
+ *     - Pair device (`[data-passport-pair-toggle]`): controller-opened sheet
+ *       reveals the pairing QR and four words on demand, then closes back to
+ *       the card. The static card HTML carries zero key material / QR.
  *   - Zero `SS-`/`TT-`/`ZL-`/`DS-` codes anywhere in the UI.
  *   - Zero legacy `revealed`, `showQr`, or `face` props.
  *
@@ -91,7 +96,7 @@ function buildMintedMeta({ isPreview, termLabel, statusLabel }) {
 		.map((v) => String(v ?? "").trim())
 		.filter(Boolean);
 	if (parts.length > 0) return parts.join(" · ");
-	return isPreview ? "Sample card · Shuffle look" : "Four words · tap to copy";
+	return isPreview ? "Sample card · Shuffle look" : "SoftStack Passport";
 }
 
 /**
@@ -133,13 +138,10 @@ export function renderMembershipCard({
 	reducedMotion = false,
 }) {
 	const name = identity?.name || (isPreview ? "Sample Passport" : "Passport Pending");
-	const phrase = String(identity?.phrase || "").trim();
 	const initials = identity?.initials || "SS";
 	const isPlaceholder = Boolean(identity?.isFallback) && !isPreview;
 	const kicker = isPreview ? "SoftStack Passport" : `${appName} Passport`;
 	const metaText = buildMintedMeta({ isPreview, termLabel, statusLabel });
-	// Never print the private four words on collectible faces; tap still copies.
-	const displayPhrase = isPreview ? "—" : (phrase ? "Four words hidden" : "—");
 	const isFlipped = !isPreview && Boolean(flipped);
 
 	const cardAria = isPlaceholder
@@ -155,23 +157,23 @@ export function renderMembershipCard({
 			? `<button type="button" class="avatar-reset" title="Reset to default avatar" aria-label="Reset custom Passport avatar">&times;</button>`
 			: "";
 
-	const copiedBadge = `<span class="passport-copied" aria-live="polite">Copied</span>`;
-
-	const passkeyChip = isPreview
-		? `<div class="passport-id-chip passport-id-chip--preview">
-				<span class="passport-meta-row"><span class="passport-meta" data-slot="meta">${escapeHtml(metaText)}</span></span>
-				<span class="passport-member-id" data-slot="phrase">${escapeHtml(displayPhrase)}</span>
-			</div>`
-		: `<button type="button" class="passport-id-chip" data-passport-copy title="Tap to copy your four words" aria-label="Copy your four words">
-				<span class="passport-meta-row"><span class="passport-meta" data-slot="meta">${escapeHtml(metaText)}</span>${copiedBadge}</span>
-				<span class="passport-member-id" data-slot="phrase">${escapeHtml(displayPhrase)}</span>
-			</button>`;
+	// Collectible faces never print key material. The status chip is a quiet
+	// read-only label on the unlocked front; previews reuse the same slot.
+	const statusChip = `<div class="passport-id-chip ${
+		isPreview ? "passport-id-chip--preview" : "passport-id-chip--status"
+	}">
+		<span class="passport-meta-row"><span class="passport-meta" data-slot="meta">${escapeHtml(metaText)}</span></span>
+	</div>`;
 
 	const flipBtn = isPreview
 		? ""
-		: `<button type="button" class="passport-flip-btn" data-passport-flip-toggle aria-label="Pair device — reveal QR code and stamps" aria-pressed="${
+		: `<button type="button" class="passport-flip-btn" data-passport-flip-toggle aria-label="Show stamp collection" aria-pressed="${
 				isFlipped ? "true" : "false"
-		  }"><span class="passport-flip-btn__text">Pair</span><span class="passport-flip-btn__glyph" aria-hidden="true">↻</span></button>`;
+		  }"><span class="passport-flip-btn__text">Stamps</span><span class="passport-flip-btn__glyph" aria-hidden="true">↻</span></button>`;
+
+	const pairBtn = isPreview
+		? ""
+		: `<button type="button" class="passport-pair-btn" data-passport-pair-toggle aria-label="Pair device: reveal QR code and four words" aria-expanded="false"><span class="passport-pair-btn__text">Pair device</span></button>`;
 
 	const classes = [
 		"passport-card",
@@ -222,41 +224,54 @@ export function renderMembershipCard({
 		</div>
 
 		<div class="passport-bottom">
-			${passkeyChip}
-			${flipBtn}
+			${statusChip}
+			${isPreview ? "" : `<div class="passport-front-actions">${flipBtn}${pairBtn}</div>`}
 		</div>
 	</div>`;
 
-	// Preview is strictly front-only: ZERO QR, ZERO flip button, ZERO back plate.
+	// Preview is strictly front-only: ZERO QR, ZERO flip button, ZERO key material.
 	if (isPreview) return front;
 
 	const earnedStamps = normalizeStamps(stamps, appSlug || appName);
 	const stampsMarkup = renderVisaStamps(earnedStamps);
-	const backQr = qrImageUrl
-		? `<img src="${escapeHtml(qrImageUrl)}" alt="Pairing QR code for ${escapeHtml(appName)}" decoding="async" referrerpolicy="no-referrer" loading="eager" />`
-		: `<span class="passport-back-qr-empty" aria-hidden="true">QR</span>`;
+	const emptyStamps = `<span class="passport-back-empty-stamps">Stamps land here as the Passport travels.</span>`;
 	const backHiddenAttrs = isFlipped
 		? ` aria-hidden="false"`
 		: ` aria-hidden="true" inert`;
 
-	const back = `<div class="passport-card-back" role="group" aria-label="${escapeHtml(appName)} passport back with pairing QR and four words"${backHiddenAttrs} data-passport-card-back>
+	// Back face: the earned Visa Stamps own the whole collectible side. Safe to
+	// photograph and share — zero key material, zero QR.
+	const back = `<div class="passport-card-back" role="group" aria-label="${escapeHtml(appName)} passport back with earned Visa Stamps"${backHiddenAttrs} data-passport-card-back>
 		<span class="passport-back-stripe" aria-hidden="true"></span>
 		<div class="passport-back-copy">
-			<span class="passport-back-eyebrow">${escapeHtml(appName)} Passport</span>
+			<span class="passport-back-eyebrow">${escapeHtml(appName)} · Visa Stamps</span>
 			<span class="passport-back-name">${escapeHtml(name)}</span>
 			<span class="passport-back-rule" aria-hidden="true"></span>
-			<button type="button" class="passport-back-phrase" data-passport-copy title="Tap to copy your four words" aria-label="Copy your four words">
-				<span data-slot="back-phrase">${escapeHtml(displayPhrase)}</span>
-				<span class="passport-back-copied" aria-live="polite">Copied</span>
-			</button>
-			<div class="passport-back-stamps-slot" data-slot="stamps-wrap">${stampsMarkup}</div>
+			<div class="passport-back-stamps-slot" data-slot="stamps-wrap">${stampsMarkup || emptyStamps}</div>
 			<span class="passport-back-barcode" aria-hidden="true"></span>
 		</div>
 		<div class="passport-back-side">
-			<div class="passport-back-qr" data-slot="back-qr">${backQr}</div>
-			<button type="button" class="passport-back-btn" data-passport-flip-toggle aria-label="Flip back to passport front" aria-pressed="${
+			<button type="button" class="passport-back-btn" data-passport-flip-toggle aria-label="Show front of Passport" aria-pressed="${
 				isFlipped ? "true" : "false"
 			}"><span class="passport-flip-btn__text">Front</span><span class="passport-flip-btn__glyph" aria-hidden="true">↻</span></button>
+		</div>
+	</div>`;
+
+	// Deliberate pairing sheet: empty + inert in static markup. The controller
+	// injects the QR + four words only when Pair device is pressed and clears
+	// them on close, so the collectible markup never carries secrets.
+	const pairPanel = `<div class="passport-pair-panel" data-passport-pair-panel aria-hidden="true" inert>
+		<div class="passport-pair-sheet" role="dialog" aria-label="Pair device with this Passport" aria-modal="false">
+			<div class="passport-pair-head">
+				<span class="passport-pair-eyebrow">Pair device</span>
+				<button type="button" class="passport-pair-close" data-passport-pair-close aria-label="Close pairing and return to Passport">Close</button>
+			</div>
+			<div class="passport-pair-qr" data-slot="pair-qr"></div>
+			<button type="button" class="passport-pair-phrase" data-passport-copy title="Tap to copy your four words" aria-label="Copy your four words" hidden>
+				<span data-slot="pair-phrase"></span>
+				<span class="passport-pair-copied" aria-live="polite">Copied</span>
+			</button>
+			<p class="passport-pair-note">Same key, separate collections. Keep these words private.</p>
 		</div>
 	</div>`;
 
@@ -267,6 +282,7 @@ export function renderMembershipCard({
 		${front}
 		${back}
 	</div>
+	${pairPanel}
 </div>`;
 }
 

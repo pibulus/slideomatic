@@ -23,7 +23,7 @@ import {
   syncDeckVault,
 } from '../modules/passport-vault.js';
 
-const EXPECTED_MANIFEST_SHA256 = 'bcb378e180ddfa1c2d299f1aad5376c4c17645047a7bf843c034cb92d2396878';
+const EXPECTED_MANIFEST_SHA256 = '68bfb862a86d69fb6e8763d61c7ea1b8f72dd9c82ec5a2528a49f1f169881b0a';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VENDORED_DIR = path.resolve(HERE, '../modules/softstack-passport');
@@ -66,6 +66,7 @@ test('Slide-o-matic shares Phrase-First vectors and first-class Visa Stamp #8', 
     appName: 'Slide-o-matic',
     appSlug: 'slideomatic',
   });
+  assert.ok(previewHtml.includes('Sample card · Shuffle look'));
   assert.ok(!previewHtml.includes('passport-flip-btn'));
   assert.ok(!previewHtml.includes('passport-card-back'));
 
@@ -80,6 +81,9 @@ test('Slide-o-matic shares Phrase-First vectors and first-class Visa Stamp #8', 
     stamps: ['slideomatic'],
   });
   assert.ok(unlockedHtml.includes('passport-flip-btn'));
+  assert.ok(unlockedHtml.includes('data-passport-pair-toggle'));
+  assert.ok(unlockedHtml.includes('data-passport-pair-panel'));
+  assert.ok(!unlockedHtml.includes(VECTORS.phrase));
   assert.ok(unlockedHtml.includes('data-stamp="slideomatic"'));
 });
 

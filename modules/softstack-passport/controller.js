@@ -8,9 +8,11 @@
  *     entrance animations on async QR/avatar/status updates.
  *   - Host-delegated listeners with full `destroy()` cleanup.
  *   - 180° 3D flip with `aria-hidden` + `inert` + `aria-pressed` synchronization.
+ *   - Deliberate **Pair device** sheet: injects the QR + four words on open,
+ *     closes with Escape / Close / backdrop and clears them on close.
  *   - Pointer-tracked holofoil tilt (rAF-throttled, desktop mouse only).
  *   - Tap-to-shuffle holo skin + spring squish + lazy avatar resolution.
- *   - Tap 4-word passkey (front or back) to copy with transient `Copied` badge.
+ *   - Tap the four words inside the Pair device sheet to copy with `Copied` badge.
  */
 
 import { cardSeedFor, parseFourWordPasskey, PREVIEW_SEED } from "./identity.js";
@@ -196,6 +198,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	let props = { ...initialProps };
 	let lastIdentitySeed = resolveCardSeed(props);
 	let flipped = !props.isPreview && Boolean(props.flipped) ? "back" : "front";
+	let pairing = false;
 	let shuffleSeed = 0;
 	let isSquishing = false;
 	let isCopied = Boolean(props.copied);
@@ -362,6 +365,54 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		return host.querySelector("[data-passport-card-back]");
 	}
 
+	function getPairPanelEl() {
+		return host.querySelector("[data-passport-pair-panel]");
+	}
+
+	// The four words + QR live only in controller props. They are injected into
+	// the pairing sheet on demand and cleared again when it closes, so the
+	// collectible faces (and static markup) never carry key material.
+	function populatePairPanel() {
+		const panel = getPairPanelEl();
+		if (!panel || props.isPreview) return;
+		const phrase = String(props.identity?.phrase || "").trim();
+		const phraseEl = panel.querySelector('[data-slot="pair-phrase"]');
+		const copyBtn = panel.querySelector("[data-passport-copy]");
+		const qrEl = panel.querySelector('[data-slot="pair-qr"]');
+		if (phraseEl) phraseEl.textContent = phrase || "—";
+		if (copyBtn) copyBtn.hidden = !phrase;
+		if (qrEl) {
+			qrEl.replaceChildren();
+			const src = String(props.qrImageUrl || "");
+			if (src) {
+				const img = document.createElement("img");
+				img.src = src;
+				img.alt = `Pairing QR code for ${props.appName || "SoftStack"}`;
+				img.decoding = "async";
+				img.referrerPolicy = "no-referrer";
+				img.loading = "eager";
+				qrEl.appendChild(img);
+			} else {
+				const empty = document.createElement("span");
+				empty.className = "passport-pair-qr-empty";
+				empty.setAttribute("aria-hidden", "true");
+				empty.textContent = "QR";
+				qrEl.appendChild(empty);
+			}
+		}
+	}
+
+	function clearPairPanel() {
+		const panel = getPairPanelEl();
+		if (!panel) return;
+		const phraseEl = panel.querySelector('[data-slot="pair-phrase"]');
+		const copyBtn = panel.querySelector("[data-passport-copy]");
+		const qrEl = panel.querySelector('[data-slot="pair-qr"]');
+		if (phraseEl) phraseEl.textContent = "";
+		if (copyBtn) copyBtn.hidden = true;
+		if (qrEl) qrEl.replaceChildren();
+	}
+
 	function writePointerVars(x, y) {
 		const cardEl = getCardEl();
 		if (!cardEl) return;
@@ -470,13 +521,16 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		const flipEl = getFlipEl();
 		const cardEl = getCardEl();
 		const backEl = getBackEl();
-		const isBack = !props.isPreview && flipped === "back";
+		const pairEl = getPairPanelEl();
+		const isPairing = !props.isPreview && pairing;
+		const isBack = !props.isPreview && !isPairing && flipped === "back";
 
 		if (flipEl) {
 			flipEl.dataset.passportFlip = isBack ? "back" : "front";
+			flipEl.classList.toggle("is-pairing", isPairing);
 		}
 		if (cardEl) {
-			if (isBack) {
+			if (isBack || isPairing) {
 				cardEl.setAttribute("aria-hidden", "true");
 				cardEl.setAttribute("inert", "");
 			} else {
@@ -493,8 +547,20 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 				backEl.setAttribute("inert", "");
 			}
 		}
+		if (pairEl) {
+			if (isPairing) {
+				pairEl.setAttribute("aria-hidden", "false");
+				pairEl.removeAttribute("inert");
+			} else {
+				pairEl.setAttribute("aria-hidden", "true");
+				pairEl.setAttribute("inert", "");
+			}
+		}
 		host.querySelectorAll("[data-passport-flip-toggle]").forEach((btn) => {
 			btn.setAttribute("aria-pressed", isBack ? "true" : "false");
+		});
+		host.querySelectorAll("[data-passport-pair-toggle]").forEach((btn) => {
+			btn.setAttribute("aria-expanded", isPairing ? "true" : "false");
 		});
 	}
 
@@ -574,7 +640,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 			cardEl.setAttribute("aria-label", nextCard.getAttribute("aria-label") || "");
 			cardEl.setAttribute("data-card-app", nextCard.getAttribute("data-card-app") || "");
 			cardEl.setAttribute("data-passport-name", nextCard.getAttribute("data-passport-name") || "");
-			cardEl.setAttribute("data-passport-phrase", nextCard.getAttribute("data-passport-phrase") || "");
+			cardEl.removeAttribute("data-passport-phrase");
 			cardEl.classList.toggle("is-placeholder", nextCard.classList.contains("is-placeholder"));
 			cardEl.classList.toggle("is-preview", nextCard.classList.contains("is-preview"));
 
@@ -605,23 +671,13 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 			if (curMeta && nextMeta && curMeta.textContent !== nextMeta.textContent) {
 				curMeta.textContent = nextMeta.textContent;
 			}
-
-			const curPhrase = cardEl.querySelector('[data-slot="phrase"]');
-			const nextPhrase = nextCard.querySelector('[data-slot="phrase"]');
-			if (curPhrase && nextPhrase && curPhrase.textContent !== nextPhrase.textContent) {
-				curPhrase.textContent = nextPhrase.textContent;
-			}
 		}
 
 		const curBack = getBackEl();
 		if (curBack && nextBack) {
 			curBack.setAttribute("aria-label", nextBack.getAttribute("aria-label") || "");
 
-			for (const selector of [
-				".passport-back-eyebrow",
-				".passport-back-name",
-				'[data-slot="back-phrase"]',
-			]) {
+			for (const selector of [".passport-back-eyebrow", ".passport-back-name"]) {
 				const curNode = curBack.querySelector(selector);
 				const nextNode = nextBack.querySelector(selector);
 				if (curNode && nextNode && curNode.textContent !== nextNode.textContent) {
@@ -634,19 +690,12 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 			if (curStamps && nextStamps && curStamps.innerHTML !== nextStamps.innerHTML) {
 				curStamps.innerHTML = nextStamps.innerHTML;
 			}
-
-			const curQr = curBack.querySelector('[data-slot="back-qr"]');
-			const nextQr = nextBack.querySelector('[data-slot="back-qr"]');
-			if (curQr && nextQr) {
-				const curImg = curQr.querySelector("img");
-				const nextImg = nextQr.querySelector("img");
-				const curSrc = curImg?.getAttribute("src") || "";
-				const nextSrc = nextImg?.getAttribute("src") || "";
-				if (curSrc !== nextSrc || Boolean(curImg) !== Boolean(nextImg)) {
-					curQr.innerHTML = nextQr.innerHTML;
-				}
-			}
 		}
+
+		// Keep the deliberate pairing sheet in sync while open (e.g. async QR
+		// arrives after the user taps Pair device); never leave stale secrets behind.
+		if (!props.isPreview && pairing) populatePairPanel();
+		else clearPairPanel();
 
 		applySkin(skin);
 		applyFlipA11y();
@@ -654,15 +703,58 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		requestAvatar(skin);
 	}
 
+	function setPairing(next, { restoreFocus = false } = {}) {
+		if (props.isPreview) return false;
+		const nextState = Boolean(next);
+		if (nextState === pairing) return pairing;
+		const hadFocus = Boolean(
+			typeof document !== "undefined" &&
+				document.activeElement &&
+				host.contains(document.activeElement),
+		);
+		hasEntered = true;
+		if (nextState) {
+			pairing = true;
+			flipped = "front";
+			settleToCenter();
+			populatePairPanel();
+		} else {
+			pairing = false;
+			clearPairPanel();
+		}
+		applyFlipA11y();
+		applyTransientClasses();
+		if (nextState) {
+			getPairPanelEl()
+				?.querySelector("[data-passport-pair-close]")
+				?.focus?.({ preventScroll: true });
+		} else if (restoreFocus || hadFocus) {
+			(host.querySelector("[data-passport-pair-toggle]") || host.querySelector("[data-passport-flip-toggle]"))
+				?.focus?.({ preventScroll: true });
+		}
+		callbacks.onPair?.(pairing);
+		return pairing;
+	}
+
 	function flip(targetFace) {
 		if (props.isPreview) return "front";
+		if (pairing) {
+			pairing = false;
+			clearPairPanel();
+		}
 		const next =
 			targetFace === "front" || targetFace === "back"
 				? targetFace
 				: flipped === "back"
 					? "front"
 					: "back";
-		if (next === flipped) return flipped;
+		if (next === flipped) {
+			if (!pairing) {
+				applyFlipA11y();
+				applyTransientClasses();
+			}
+			return flipped;
+		}
 		const hadFocus = Boolean(
 			typeof document !== "undefined" &&
 				document.activeElement &&
@@ -685,7 +777,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	}
 
 	function shuffleSkin() {
-		if (flipped === "back") return;
+		if (flipped === "back" || pairing) return;
 		hasEntered = true;
 		shuffleSeed = (shuffleSeed + 1) % SHUFFLE_MODULO || 1;
 		const nextSkin = resolveSkin(props, shuffleSeed);
@@ -756,6 +848,25 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		}
 		if (target.closest(".avatar-input")) return;
 
+		if (target.closest("[data-passport-pair-toggle]")) {
+			e.preventDefault();
+			e.stopPropagation();
+			setPairing(!pairing);
+			return;
+		}
+		if (target.closest("[data-passport-pair-close]")) {
+			e.preventDefault();
+			e.stopPropagation();
+			setPairing(false, { restoreFocus: true });
+			return;
+		}
+		if (target.closest("[data-passport-pair-panel]")) {
+			// Tapping the dimmed area outside the sheet closes pairing back to the card.
+			e.preventDefault();
+			e.stopPropagation();
+			if (!target.closest(".passport-pair-sheet")) setPairing(false, { restoreFocus: true });
+			return;
+		}
 		if (target.closest("[data-passport-flip-toggle]")) {
 			e.preventDefault();
 			e.stopPropagation();
@@ -778,6 +889,13 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 		}
 	}
 
+	function handleKeydown(e) {
+		if (e.key === "Escape" && pairing) {
+			e.preventDefault();
+			setPairing(false, { restoreFocus: true });
+		}
+	}
+
 	function handleChange(e) {
 		const target = e.target;
 		if (!(target instanceof HTMLInputElement) || !target.matches(".avatar-input")) return;
@@ -787,7 +905,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	}
 
 	function handlePointerMove(e) {
-		if (reducedMotion || flipped === "back" || e.pointerType !== "mouse") return;
+		if (reducedMotion || flipped === "back" || pairing || e.pointerType !== "mouse") return;
 		const cardEl = getCardEl();
 		if (!cardEl) return;
 		const rect = cardEl.getBoundingClientRect();
@@ -799,7 +917,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	}
 
 	function handlePointerEnter(e) {
-		if (reducedMotion || flipped === "back" || e.pointerType !== "mouse") return;
+		if (reducedMotion || flipped === "back" || pairing || e.pointerType !== "mouse") return;
 		isHovered = true;
 		const cardEl = getCardEl();
 		if (cardEl) cardEl.style.setProperty("--hovered", "1");
@@ -834,6 +952,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 	}
 
 	host.addEventListener("click", handleClick);
+	host.addEventListener("keydown", handleKeydown);
 	host.addEventListener("change", handleChange);
 	host.addEventListener("pointermove", handlePointerMove);
 	host.addEventListener("pointerenter", handlePointerEnter);
@@ -857,7 +976,11 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 				shuffleSeed = 0;
 				syncedStamps = [];
 				syncedStampKey = "";
-				if (props.isPreview) flipped = "front";
+				if (props.isPreview) {
+					flipped = "front";
+					pairing = false;
+					clearPairPanel();
+				}
 			}
 			if (seedOrModeChanged || nextStampSig !== lastStampSig) {
 				const prevPhrase = lastStampSig.split("|")[0];
@@ -893,6 +1016,7 @@ export function mountPassportCard(host, initialProps = {}, callbacks = {}) {
 			if (squishTimer) clearTimeout(squishTimer);
 			if (copyTimer) clearTimeout(copyTimer);
 			host.removeEventListener("click", handleClick);
+			host.removeEventListener("keydown", handleKeydown);
 			host.removeEventListener("change", handleChange);
 			host.removeEventListener("pointermove", handlePointerMove);
 			host.removeEventListener("pointerenter", handlePointerEnter);
