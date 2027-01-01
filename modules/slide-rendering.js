@@ -159,11 +159,14 @@ function buildSlide(slide, index, rendererMap = renderers) {
     }
 
     nodes.forEach((node) => {
-        if (
+        const isDirectChild =
             node.nodeType === Node.ELEMENT_NODE &&
-            /** @type {Element} */ (node).classList.contains('badge') &&
-            !/** @type {Element} */ (node).classList.contains('title__eyebrow')
-        ) {
+            (
+                (/** @type {Element} */ (node).classList.contains('badge') &&
+                    !/** @type {Element} */ (node).classList.contains('title__eyebrow')) ||
+                /** @type {Element} */ (node).classList.contains('slide__quote-bg-img')
+            );
+        if (isDirectChild) {
             section.appendChild(node);
         } else {
             content.appendChild(node);
@@ -244,9 +247,20 @@ function buildMultiFrameSlide(slide, index, rendererMap = renderers) {
 
         const content = document.createElement('div');
         content.className = 'slide__content';
+        const frameNodes = [];
         while (frameEl.firstChild) {
-            content.appendChild(frameEl.firstChild);
+            frameNodes.push(frameEl.removeChild(frameEl.firstChild));
         }
+        frameNodes.forEach((node) => {
+            if (
+                node.nodeType === Node.ELEMENT_NODE &&
+                /** @type {Element} */ (node).classList.contains('slide__quote-bg-img')
+            ) {
+                frameEl.appendChild(node);
+            } else {
+                content.appendChild(node);
+            }
+        });
         frameEl.appendChild(content);
         attachZLayerChrome(content, frame, slide);
         track.appendChild(frameEl);
@@ -526,14 +540,33 @@ export function renderImageSlide(section, slide) {
     });
     attachImageWithHotspots(wrapper, imageElement, slide);
 
+    const explicitCaptionPos =
+        typeof slide.captionPosition === 'string' ? slide.captionPosition.trim().toLowerCase() : '';
+    const hasHotspots = Boolean(slide.image?.src && getUnitHotspots(slide).length > 0);
+    const captionBelow = explicitCaptionPos === 'below' || (!explicitCaptionPos && hasHotspots);
+
+    let belowCaptionEl = null;
     if (slide.caption) {
         const caption = document.createElement('div');
-        caption.className = 'slide__image-caption';
+        caption.className = captionBelow
+            ? 'slide__image-caption slide__image-caption--below'
+            : 'slide__image-caption';
         setRichContent(caption, slide.caption);
-        wrapper.appendChild(caption);
+        if (captionBelow) {
+            section.classList.add('slide--image--caption-below');
+            belowCaptionEl = caption;
+        } else {
+            wrapper.appendChild(caption);
+        }
     }
 
     section.appendChild(wrapper);
+    if (belowCaptionEl) {
+        section.appendChild(belowCaptionEl);
+    }
+    if (slide.footnote) {
+        section.appendChild(createFootnote(slide.footnote));
+    }
 }
 
 export function renderQuoteSlide(section, slide) {
@@ -562,6 +595,10 @@ export function renderQuoteSlide(section, slide) {
         setRichContent(cite, attributionText);
         section.appendChild(cite);
     }
+
+    if (slide.footnote) {
+        section.appendChild(createFootnote(slide.footnote));
+    }
 }
 
 export function renderSplitSlide(section, slide) {
@@ -583,6 +620,10 @@ export function renderSplitSlide(section, slide) {
     renderColumn(rightColumn, slide.right);
 
     section.append(leftColumn, rightColumn);
+
+    if (slide.footnote) {
+        section.appendChild(createFootnote(slide.footnote));
+    }
 }
 
 export function renderGridSlide(section, slide) {

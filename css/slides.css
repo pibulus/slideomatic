@@ -698,6 +698,10 @@ body.is-radio-dock-open .slide {
   scrollbar-width: thin;
 }
 
+.slide__frame-track:has(.slide--scroll) {
+  scroll-snap-type: y proximity;
+}
+
 .slide__frame {
   position: relative;
   min-height: 100%;
@@ -713,6 +717,15 @@ body.is-radio-dock-open .slide {
   justify-content: safe center;
   align-items: stretch;
   box-sizing: border-box;
+}
+
+.slide__frame.slide--scroll {
+  height: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  justify-content: flex-start;
+  scrollbar-width: thin;
 }
 
 .slide__frame-rail {
@@ -1555,6 +1568,30 @@ div.image-placeholder-wrapper .image-placeholder {
   box-shadow: var(--image-caption-shadow, var(--shadow-sm));
 }
 
+.slide__image-caption--below {
+  position: static;
+  left: auto;
+  bottom: auto;
+  max-width: min(1040px, 100%);
+  margin-top: 0;
+  text-align: center;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+
+.slide--image--caption-below .slide__content {
+  gap: clamp(12px, 1.8vh, 20px);
+}
+
+.slide--image--caption-below .slide__image-wrapper {
+  max-height: calc(100dvh - 2 * var(--image-slide-padding) - var(--hud-clearance) - clamp(96px, 14vh, 150px));
+}
+
+.slide--image--caption-below .slide__image--full {
+  max-height: calc(100dvh - 2 * var(--image-slide-padding) - var(--hud-clearance) - clamp(148px, 20vh, 210px));
+}
+
 .slide--image[data-orientation="portrait"] .slide__image-wrapper {
   max-width: min(900px, 72vw);
 }
@@ -1567,8 +1604,28 @@ div.image-placeholder-wrapper .image-placeholder {
   max-width: min(1400px, 96vw);
 }
 
-.slide__footnote {
-  display: none;
+.slide .slide__footnote {
+  grid-column: 1 / -1;
+  margin: clamp(6px, 1.2vh, 12px) 0 0;
+  padding-top: 10px;
+  border-top: 2px dashed color-mix(in srgb, var(--color-ink) 24%, transparent);
+  font-family: var(--font-mono);
+  font-size: clamp(0.76rem, 1.15vw, 0.92rem);
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.03em;
+  color: var(--color-muted);
+  max-width: none;
+}
+
+.slide .slide__column .slide__footnote {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.slide.slide--image .slide__footnote {
+  text-align: center;
+  max-width: min(1040px, 100%);
 }
 
 .slide--quote {
@@ -1617,6 +1674,7 @@ div.image-placeholder-wrapper .image-placeholder {
   color: var(--warm-white);
   text-shadow: 0 2px 4px rgba(var(--warm-black-rgb), 0.5);
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 .slide__quote-bg-img {
@@ -1638,22 +1696,21 @@ div.image-placeholder-wrapper .image-placeholder {
   pointer-events: none;
 }
 
-.slide--quote--image-bg > .slide__content,
+.slide--quote--image-bg > .slide__content {
+  position: relative;
+  z-index: 2;
+  margin-top: clamp(18px, 2.6vh, 32px);
+}
+
 .slide--quote--image-bg blockquote,
-.slide--quote--image-bg cite {
+.slide--quote--image-bg cite,
+.slide--quote--image-bg .slide__footnote {
   position: relative;
   z-index: 2;
 }
 
-.slide--quote--image-bg blockquote {
-  background: transparent;
-  border-left-color: var(--warm-white);
-  color: var(--warm-white);
-  box-shadow: none;
-}
-
-.slide--quote--image-bg cite {
-  color: rgba(var(--warm-white-rgb),0.9);
+.slide--quote--image-bg > .badge {
+  z-index: 3;
 }
 
 .slide--quote blockquote::before {
@@ -1693,6 +1750,31 @@ div.image-placeholder-wrapper .image-placeholder {
 .slide--quote cite::before {
   content: "— ";
   opacity: 0.6;
+}
+
+/* Keep image-bg overrides AFTER base .slide--quote rules with higher specificity */
+.slide--quote.slide--quote--image-bg blockquote {
+  background: rgba(var(--warm-black-rgb), 0.28);
+  border-color: rgba(var(--warm-white-rgb), 0.34);
+  border-left-color: var(--warm-white);
+  color: var(--warm-white);
+  box-shadow: none;
+  backdrop-filter: blur(2px);
+}
+
+.slide--quote.slide--quote--image-bg blockquote::before {
+  color: var(--warm-white);
+  opacity: 0.24;
+}
+
+.slide--quote.slide--quote--image-bg cite {
+  color: rgba(var(--warm-white-rgb), 0.94);
+  border-bottom-color: var(--color-accent, var(--riso-yellow, #FFE800));
+}
+
+.slide--quote.slide--quote--image-bg .slide__footnote {
+  color: rgba(var(--warm-white-rgb), 0.84);
+  border-top-color: rgba(var(--warm-white-rgb), 0.28);
 }
 
 .slide--split .slide__content {
@@ -2080,15 +2162,76 @@ div.image-placeholder-wrapper .image-placeholder {
   .pillar {
     align-items: stretch;
   }
+}
 
+/* Typeface Specimen Cards (Desktop + Mobile) */
+.slide--typeface .typeface-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-sm);
+  width: 100%;
+  align-items: stretch;
+}
+
+.typeface-card {
+  border: var(--border-width) solid var(--color-ink);
+  border-radius: var(--radius-sm, 12px);
+  background: var(--warm-white, #fffef7);
+  color: var(--warm-black, #1e1714);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: transform 220ms cubic-bezier(0.2, 2, 0.4, 1),
+              box-shadow 220ms ease;
+}
+
+.typeface-card:hover {
+  transform: translate(-3px, -3px);
+  box-shadow: var(--shadow-md);
+}
+
+.typeface-card__label {
+  display: block;
+  padding: 12px clamp(16px, 2vw, 22px);
+  background: var(--color-surface);
+  color: var(--color-surface-ink, var(--color-ink));
+  border-bottom: var(--border-width) solid var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.typeface-card__sample {
+  margin: 0;
+  padding: clamp(20px, 2.8vw, 32px) clamp(16px, 2.2vw, 24px);
+  font-size: clamp(1.45rem, 2.8vw, 2.35rem);
+  line-height: 1.24;
+  color: var(--warm-black, #1e1714);
+  flex: 1;
+  display: flex;
+  align-items: center;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+
+.typeface-card__note {
+  display: block;
+  padding: 10px clamp(16px, 2vw, 22px) 14px;
+  border-top: 2px dashed rgba(var(--warm-black-rgb), 0.2);
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ui-muted, #57524e);
+}
+
+@media (max-width: 768px) {
   .slide--typeface .typeface-grid {
-    display: flex;
-    flex-direction: column;
-    gap: clamp(16px, 5vw, 28px);
-  }
-
-  .typeface-card {
-    width: 100%;
+    grid-template-columns: 1fr;
+    gap: clamp(16px, 4vw, 24px);
   }
 
   .typeface-card__sample {

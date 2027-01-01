@@ -194,7 +194,7 @@
     "headline": "Layouts are just starting shapes",
     "left": {
       "headline": "Pick the shape",
-      "body": "Standard for explaining, Split for comparisons, Quote for emphasis, Gallery for visual rhythm, Grid for cards or swatches, Graph for data plates, Image for full-screen impact."
+      "body": "Standard for explaining, Split for comparisons, Quote for emphasis, Pillars for numbered takeaways (cards auto-stamp `01`, `02`, `03` in the corner — skip manual prefixes), Gallery for visual rhythm, Grid for cards or swatches, Graph for data plates, Image for full-screen impact."
     },
     "right": {
       "headline": "Switch without losing words",

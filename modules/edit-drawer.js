@@ -537,6 +537,8 @@ const PRESERVED_FIELDS = [
   'cta',
   'description',
   'caption',
+  'captionPosition',
+  'footnote',
   'code',
   'chart',
   'table',

@@ -13,6 +13,7 @@ Start here when the repo has been cold for a while. Root keeps `README.md`
 - `RADIO_WIDGET.md` — SomaFM radio-dock extraction blueprint.
 - `KEYS.md` — fleet key system: how the Gemini key is rotated and synced to Netlify.
 - `TODO.md` — post-v1 roadmap and non-blocking follow-up ideas.
+- `MARGO-LETTERS.md` — ongoing field letters from Margo (`deckwright`) to the Slide-o-Matic devs (ideas, frustrations, stories, and 3D Z-axis dreams).
 
 ## Reference / Historical Docs
 

@@ -295,3 +295,153 @@ test('formatChartValue and createVectorChart plot negative values on a diverging
     globalThis.document = prevDoc;
   }
 });
+
+test('Letter #002 regressions: quote image-bg stays direct child, split renders footnote, image supports captionPosition below', async () => {
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  const prevIO = globalThis.IntersectionObserver;
+
+  const createRichMiniElement = (tag) => {
+    const el = createMiniElement(tag);
+    el.nodeType = 1;
+    el.parentNode = null;
+    Object.defineProperty(el, 'firstChild', {
+      get() {
+        return el.childNodes[0] || null;
+      },
+    });
+    const origAppendChild = el.appendChild;
+    el.appendChild = (child) => {
+      if (child.parentNode && child.parentNode !== el) {
+        child.parentNode.removeChild(child);
+      }
+      child.parentNode = el;
+      return origAppendChild(child);
+    };
+    el.insertBefore = (child, ref) => {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = el;
+      const idx = ref ? el.childNodes.indexOf(ref) : -1;
+      if (idx === -1) {
+        el.children.push(child);
+        el.childNodes.push(child);
+      } else {
+        el.children.splice(idx, 0, child);
+        el.childNodes.splice(idx, 0, child);
+      }
+      return child;
+    };
+    el.removeChild = (child) => {
+      const idx = el.childNodes.indexOf(child);
+      if (idx >= 0) el.childNodes.splice(idx, 1);
+      const cIdx = el.children.indexOf(child);
+      if (cIdx >= 0) el.children.splice(cIdx, 1);
+      child.parentNode = null;
+      return child;
+    };
+    el.querySelectorAll = () => [];
+    el.querySelector = () => null;
+    el.addEventListener = () => {};
+    return el;
+  };
+
+  globalThis.Node = { ELEMENT_NODE: 1 };
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  globalThis.document = {
+    createElement: createRichMiniElement,
+    createTreeWalker: () => ({ nextNode: () => null }),
+  };
+
+  try {
+    const { createSlide } = await import('../modules/slide-rendering.js');
+
+    // 1. Flat quote image-bg keeps .slide__quote-bg-img as direct child of <section>
+    const quoteSlide = createSlide({
+      type: 'quote',
+      variant: 'image-bg',
+      quote: 'Price is a hallucination.',
+      attribution: 'Behavioral Economics 101',
+      footnote: 'Source: Kahneman & Tversky',
+      image: { src: 'images/lofi-blur.jpg' },
+    }, 0);
+    const directImg = quoteSlide.children.find((c) => c.classList.contains('slide__quote-bg-img'));
+    const contentEl = quoteSlide.children.find((c) => c.classList.contains('slide__content'));
+    assert.ok(directImg, 'Flat quote image-bg must keep .slide__quote-bg-img as direct child of section');
+    assert.equal(
+      contentEl.findAll((n) => n.classList.contains('slide__quote-bg-img')).length,
+      0,
+      '.slide__quote-bg-img must not be trapped inside .slide__content'
+    );
+    assert.equal(
+      contentEl.findAll((n) => n.classList.contains('slide__footnote')).length,
+      1,
+      'Quote slide should render its footnote'
+    );
+
+    // 2. Multi-frame quote image-bg keeps .slide__quote-bg-img as direct child of .slide__frame
+    const multiQuote = createSlide({
+      badge: 'Chapter 9',
+      frames: [
+        {
+          type: 'quote',
+          variant: 'image-bg',
+          quote: 'Every frame deserves full bleed.',
+          image: { src: 'images/lofi-blur.jpg' },
+        },
+      ],
+    }, 1);
+    const frameEl = multiQuote.findAll((n) => n.classList.contains('slide__frame'))[0];
+    assert.ok(
+      frameEl.children.some((c) => c.classList.contains('slide__quote-bg-img')),
+      'Multi-frame quote image-bg must keep .slide__quote-bg-img as direct child of .slide__frame'
+    );
+
+    // 3. Split slide renders root slide.footnote
+    const splitSlide = createSlide({
+      type: 'split',
+      headline: 'Compare',
+      left: { headline: 'A', body: 'Left side' },
+      right: { headline: 'B', body: 'Right side' },
+      footnote: 'FTC 2026 Report',
+    }, 2);
+    assert.equal(
+      splitSlide.findAll((n) => n.classList.contains('slide__footnote')).length,
+      1,
+      'Split slide must render root slide.footnote'
+    );
+
+    // 4. Image slide with captionPosition: "below" appends caption outside .slide__image-wrapper
+    const belowImgSlide = createSlide({
+      type: 'image',
+      caption: 'Pin 5 stays uncovered.',
+      captionPosition: 'below',
+      image: { src: 'images/risograph.webp', alt: 'Diagram' },
+    }, 3);
+    assert.equal(belowImgSlide.classList.contains('slide--image--caption-below'), true);
+    const imgWrapper = belowImgSlide.findAll((n) => n.classList.contains('slide__image-wrapper'))[0];
+    assert.equal(
+      imgWrapper.findAll((n) => n.classList.contains('slide__image-caption')).length,
+      0,
+      'captionPosition: "below" must not overlay inside .slide__image-wrapper'
+    );
+    const belowCap = belowImgSlide.findAll((n) => n.classList.contains('slide__image-caption--below'))[0];
+    assert.ok(belowCap, 'captionPosition: "below" must render .slide__image-caption--below');
+
+    // 5. Image slide with hotspots defaults to caption below unless overlay is requested
+    const hotspotImgSlide = createSlide({
+      type: 'image',
+      caption: 'Auto-below with hotspots',
+      image: { src: 'images/risograph.webp', alt: 'Wireframe' },
+      hotspots: [{ x: 50, y: 85, label: '5', title: 'Exit tax', body: ['No overlap!'] }],
+    }, 4);
+    assert.equal(hotspotImgSlide.classList.contains('slide--image--caption-below'), true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+    globalThis.IntersectionObserver = prevIO;
+  }
+});
