@@ -103,6 +103,83 @@
   },
   {
     "type": "standard",
+    "layout": "image-right",
+    "badge": "Z-Axis",
+    "headline": "Stack depth right in front of the lens",
+    "body": [
+      "Slides travel left/right (**X**), frames drop down (**Y**), and [Z-layers](#layer:z-inline) spring straight forward without losing your spot.",
+      "Tap a marked phrase, a numbered pin on the artwork, or the pill below when someone asks for receipts."
+    ],
+    "image": {
+      "src": "images/risograph.webp",
+      "alt": "Bright risograph print on paper"
+    },
+    "layers": [
+      {
+        "id": "z-inline",
+        "eyebrow": "Z-Axis · Inline trigger",
+        "label": "How inline triggers work",
+        "title": "Write `[phrase](#layer:id)` right inside body copy",
+        "body": [
+          "Every Z-layer card reuses the full slide renderer — paragraphs, bullets, callouts, code blocks, tables, charts, and images all work out of the box.",
+          "!! While a Z-layer card is open, `← / →` flips between sibling layers on this slide instead of changing slides. Press `Esc` to snap straight back.",
+          {
+            "lang": "json",
+            "title": "slide.json",
+            "code": "\"body\": [\"Tap [Z-layers](#layer:z-inline) for receipts.\"],\n\"layers\": [{ \"id\": \"z-inline\", \"title\": \"...\", \"body\": [...] }]"
+          }
+        ]
+      },
+      {
+        "id": "z-receipts",
+        "eyebrow": "Z-Axis · Slide pill + diverging chart",
+        "label": "Show the math (-40%)",
+        "title": "Unlinked layers become a calm pill strip",
+        "body": [
+          "Any layer not referenced inline or by a hotspot sits neatly below the slide. Sail right past it live, or pop it open on demand.",
+          {
+            "chart": "hbar",
+            "title": "Deck build delta",
+            "unit": "%",
+            "items": [
+              { "label": "Bundle bloat", "value": -40 },
+              { "label": "Deck clutter", "value": -28 },
+              { "label": "Audience curiosity", "value": 65 }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "z-pin-ink",
+        "eyebrow": "Hotspot 1",
+        "label": "Riso ink layers",
+        "title": "Pin callouts directly onto diagrams or art",
+        "body": [
+          "Add `hotspots: [{ \"x\": 34, \"y\": 42, \"label\": \"1\", \"layer\": \"z-pin-ink\" }]` on any `standard` or `image` slide.",
+          "Coordinates stay locked to the actual image bounds across desktop and mobile."
+        ]
+      }
+    ],
+    "hotspots": [
+      {
+        "x": 34,
+        "y": 42,
+        "label": "1",
+        "layer": "z-pin-ink"
+      },
+      {
+        "x": 70,
+        "y": 64,
+        "label": "2",
+        "title": "Inline hotspot card",
+        "body": [
+          "Hotspots can point to a shared `layer` id or carry their own `title` and `body` right inline — zero extra plumbing."
+        ]
+      }
+    ]
+  },
+  {
+    "type": "standard",
     "badge": "No fear edits",
     "headline": "Autosave and Undo have the back",
     "body": [

@@ -447,6 +447,36 @@
         </div>
       </div>
 
+      <!-- Z-Axis Layer Card Modal ("Would You Like To Know More?") -->
+      <div class="z-layer-modal modal-base" id="z-layer-modal" aria-hidden="true" inert>
+        <div class="z-layer-modal__backdrop modal-backdrop" data-z-layer-close></div>
+        <article
+          class="z-layer-modal__card modal-content"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="z-layer-title"
+        >
+          <header class="z-layer-modal__header">
+            <div class="z-layer-modal__heading">
+              <span class="z-layer-modal__eyebrow" id="z-layer-eyebrow">Closer look</span>
+              <h2 class="z-layer-modal__title" id="z-layer-title">Details</h2>
+            </div>
+            <button
+              type="button"
+              class="z-layer-modal__close chrome-close"
+              aria-label="Close layer"
+              data-z-layer-close
+            >
+              <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </header>
+          <div class="z-layer-modal__body" id="z-layer-body"></div>
+          <footer class="z-layer-modal__footer" id="z-layer-footer" hidden>
+            <div class="z-layer-modal__tabs" id="z-layer-tabs" role="tablist" aria-label="Slide layers"></div>
+          </footer>
+        </article>
+      </div>
+
       <main class="slides" id="slides" aria-live="polite" aria-label="Slide deck"></main>
       <button type="button" class="edge-nav edge-nav--prev" id="edge-nav-prev" aria-label="Previous slide">
         <svg class="ui-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>

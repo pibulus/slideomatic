@@ -12,7 +12,7 @@
 //
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ROOT_META_KEYS = new Set(['badge', 'font', 'notes', 'speaker_notes', 'frameMode']);
+const ROOT_META_KEYS = new Set(['badge', 'font', 'notes', 'speaker_notes', 'frameMode', 'layers']);
 
 export function isMultiFrame(slide) {
   return Boolean(slide && Array.isArray(slide.frames) && slide.frames.length > 0);
@@ -282,13 +282,179 @@ export function walkSlideImages(slide, visitor) {
         }
       });
     }
+
+    if (Array.isArray(unit.layers)) {
+      unit.layers.forEach((layer, idx) => {
+        if (layer && layer.image !== undefined && layer.image !== null) {
+          visitor({
+            container: layer,
+            key: 'image',
+            image: layer.image,
+            path: [...basePath, 'layers', idx, 'image'],
+            frameIndex,
+          });
+        }
+      });
+    }
+
+    if (Array.isArray(unit.hotspots)) {
+      unit.hotspots.forEach((hotspot, idx) => {
+        if (hotspot && hotspot.image !== undefined && hotspot.image !== null) {
+          visitor({
+            container: hotspot,
+            key: 'image',
+            image: hotspot.image,
+            path: [...basePath, 'hotspots', idx, 'image'],
+            frameIndex,
+          });
+        }
+      });
+    }
   };
 
   if (isMultiFrame(slide)) {
+    if (Array.isArray(slide.layers)) {
+      slide.layers.forEach((layer, idx) => {
+        if (layer && layer.image !== undefined && layer.image !== null) {
+          visitor({
+            container: layer,
+            key: 'image',
+            image: layer.image,
+            path: ['layers', idx, 'image'],
+            frameIndex: 0,
+          });
+        }
+      });
+    }
     slide.frames.forEach((frame, fIdx) => {
       visitUnit(frame, ['frames', fIdx], fIdx);
     });
   } else {
     visitUnit(slide, [], 0);
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Z-Axis Layers & Image Hotspots Helpers (Pure Data)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Normalize a single layer entry with a stable string `id` and display `label`.
+ */
+export function normalizeLayerEntry(rawLayer, fallbackIndex = 0) {
+  if (!rawLayer || typeof rawLayer !== 'object') return null;
+  const rawId = rawLayer.id != null ? String(rawLayer.id).trim() : '';
+  const id = rawId || `layer-${fallbackIndex + 1}`;
+  const label =
+    (typeof rawLayer.label === 'string' && rawLayer.label.trim()) ||
+    (typeof rawLayer.title === 'string' && rawLayer.title.trim()) ||
+    `Detail ${fallbackIndex + 1}`;
+  const title =
+    (typeof rawLayer.title === 'string' && rawLayer.title.trim()) ||
+    label;
+  return {
+    ...rawLayer,
+    id,
+    label,
+    title,
+  };
+}
+
+/**
+ * Collect normalized layers for a slide or frame unit.
+ * On multi-frame slides, frame-level layers come first and root `slide.layers`
+ * append after (without duplicating an id already defined on the frame).
+ */
+export function getUnitLayers(unit, rootSlide = null) {
+  const result = [];
+  const seenIds = new Set();
+
+  const pushList = (list) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((entry) => {
+      const normalized = normalizeLayerEntry(entry, result.length);
+      if (!normalized || seenIds.has(normalized.id)) return;
+      seenIds.add(normalized.id);
+      result.push(normalized);
+    });
+  };
+
+  pushList(unit?.layers);
+  if (rootSlide && rootSlide !== unit) {
+    pushList(rootSlide.layers);
+  }
+  return result;
+}
+
+/**
+ * Look up a normalized layer by id for a slide or frame unit.
+ */
+export function resolveLayerById(layerId, unit, rootSlide = null) {
+  const target = String(layerId ?? '').trim();
+  if (!target) return null;
+  const layers = getUnitLayers(unit, rootSlide);
+  return layers.find((layer) => layer.id === target) || null;
+}
+
+/**
+ * Return normalized hotspot definitions for a slide or frame unit.
+ */
+export function getUnitHotspots(unit) {
+  if (!unit || !Array.isArray(unit.hotspots)) return [];
+  return unit.hotspots
+    .map((raw, index) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const xNum = Number(raw.x);
+      const yNum = Number(raw.y);
+      const x = Number.isFinite(xNum) ? Math.min(Math.max(xNum, 0), 100) : 50;
+      const y = Number.isFinite(yNum) ? Math.min(Math.max(yNum, 0), 100) : 50;
+      const label =
+        raw.label != null && String(raw.label).trim()
+          ? String(raw.label).trim()
+          : String(index + 1);
+      const layer = raw.layer != null ? String(raw.layer).trim() : '';
+      return {
+        ...raw,
+        index,
+        x,
+        y,
+        label,
+        layer,
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Resolve the layer payload opened by a hotspot: either a matching entry in
+ * `layers` (via `hotspot.layer`) or an inline layer synthesized directly from
+ * the hotspot's own `title` / `body` / `image` / visual blocks.
+ */
+export function resolveHotspotLayer(hotspot, unit, rootSlide = null) {
+  if (!hotspot || typeof hotspot !== 'object') return null;
+  if (hotspot.layer) {
+    const matched = resolveLayerById(hotspot.layer, unit, rootSlide);
+    if (matched) return matched;
+  }
+  const hasInlineContent = Boolean(
+    hotspot.title ||
+    hotspot.body ||
+    hotspot.image ||
+    hotspot.code ||
+    hotspot.chart ||
+    hotspot.table ||
+    hotspot.video ||
+    hotspot.embed
+  );
+  if (!hasInlineContent) return null;
+  return normalizeLayerEntry(
+    {
+      ...hotspot,
+      id: hotspot.layer || `hotspot-${(hotspot.index ?? 0) + 1}`,
+      eyebrow: hotspot.eyebrow || `Point ${hotspot.label ?? (hotspot.index ?? 0) + 1}`,
+      label: hotspot.title || `Point ${hotspot.label ?? (hotspot.index ?? 0) + 1}`,
+      title: hotspot.title || `Point ${hotspot.label ?? (hotspot.index ?? 0) + 1}`,
+    },
+    hotspot.index ?? 0
+  );
 }

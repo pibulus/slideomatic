@@ -59,6 +59,7 @@ let showSaveStatusHook = noop;
 let updateDeckNameDisplayHook = noop;
 let getSlideTemplateHook = () => ({ type: 'title' });
 let applySharedThemeHook = noop;
+let applyDeckAutoLinksHook = async () => {};
 let getCurrentThemeHook = () => null;
 let requestSharePasswordHook = null;
 
@@ -70,8 +71,18 @@ export function registerDeckPersistenceHooks(hooks = {}) {
   if (typeof hooks.updateDeckNameDisplay === 'function') updateDeckNameDisplayHook = hooks.updateDeckNameDisplay;
   if (typeof hooks.getSlideTemplate === 'function') getSlideTemplateHook = hooks.getSlideTemplate;
   if (typeof hooks.applySharedTheme === 'function') applySharedThemeHook = hooks.applySharedTheme;
+  if (typeof hooks.applyDeckAutoLinks === 'function') applyDeckAutoLinksHook = hooks.applyDeckAutoLinks;
   if (typeof hooks.getCurrentTheme === 'function') getCurrentThemeHook = hooks.getCurrentTheme;
   if (typeof hooks.requestSharePassword === 'function') requestSharePasswordHook = hooks.requestSharePassword;
+}
+
+function extractAutoLinksSpec(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (payload.autolinks !== undefined) return payload.autolinks;
+  if (payload.meta && typeof payload.meta === 'object' && payload.meta.autolinks !== undefined) {
+    return payload.meta.autolinks;
+  }
+  return null;
 }
 
 export async function loadSlides() {
@@ -99,6 +110,7 @@ export async function loadSlides() {
         if (!Array.isArray(data) && data.theme) {
           applySharedThemeHook(data.theme);
         }
+        await applyDeckAutoLinksHook(extractAutoLinksSpec(data));
         showHudStatusHook('Loaded deck from URL', 'success');
         setTimeout(hideHudStatusHook, 1800);
         return urlSlides;
@@ -118,6 +130,7 @@ export async function loadSlides() {
       const data = JSON.parse(json);
 
       if (Array.isArray(data)) {
+        await applyDeckAutoLinksHook(null);
         const result = materializeSharedDeck(data, { source: 'share:data' });
         showHudStatusHook(
           result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
@@ -130,10 +143,13 @@ export async function loadSlides() {
         if (data.theme) {
           applySharedThemeHook(data.theme);
         }
+        const autoLinksSpec = extractAutoLinksSpec(data);
+        await applyDeckAutoLinksHook(autoLinksSpec);
         const result = materializeSharedDeck(data.slides, {
           source: 'share:data',
           theme: data.theme,
           meta: data.meta,
+          autolinks: autoLinksSpec,
         });
         showHudStatusHook(
           result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
@@ -168,10 +184,11 @@ export async function loadSlides() {
         // Offline or vault unreachable — proceed seamlessly with local save
       }
     }
-    const stored = loadPersistedDeck();
+    const stored = await loadPersistedDeck();
     if (Array.isArray(stored)) {
       return stored.slice();
     }
+    await applyDeckAutoLinksHook(null);
     const blank = [getSlideTemplateHook('title')];
     setSlides(blank);
     // Defer persisting untouched blank decks until first real edit (prevents "Title Goes Here" shelf spam)
@@ -184,12 +201,14 @@ export async function loadSlides() {
     if (response.ok) {
       const data = await response.json();
       if (Array.isArray(data)) {
+        await applyDeckAutoLinksHook(null);
         return data;
       }
       if (data && typeof data === 'object' && Array.isArray(data.slides)) {
         if (data.theme && typeof data.theme === 'object') {
           applySharedThemeHook(data.theme);
         }
+        await applyDeckAutoLinksHook(extractAutoLinksSpec(data));
         return data.slides;
       }
     }
@@ -222,10 +241,13 @@ async function attemptSharedDeckLoad(shareId) {
         if (record.theme) {
           applySharedThemeHook(record.theme);
         }
+        const autoLinksSpec = extractAutoLinksSpec(record);
+        await applyDeckAutoLinksHook(autoLinksSpec);
         const result = materializeSharedDeck(record.slides, {
           source: `share:${shareId}`,
           theme: record.theme,
           meta: record.meta,
+          autolinks: autoLinksSpec,
         });
         showHudStatusHook(
           result.persisted ? 'Shared deck copied locally' : 'Opened read-only (browser storage full — export JSON to keep edits)',
@@ -332,6 +354,7 @@ function materializeSharedDeck(slideArray, options = {}) {
   const storageKey = `${DECK_STORAGE_PREFIX}${encodeURIComponent(deckId)}`;
   const meta = options.meta && typeof options.meta === 'object' ? options.meta : {};
   const explicitName = meta.name || meta.title || '';
+  const autoLinksSpec = options.autolinks !== undefined ? options.autolinks : meta.autolinks;
   const payload = {
     version: 1,
     updatedAt,
@@ -340,6 +363,7 @@ function materializeSharedDeck(slideArray, options = {}) {
     meta: {
       name: explicitName || deriveDeckName(sharedSlides),
       ...(explicitName ? { customName: true } : {}),
+      ...(autoLinksSpec !== undefined && autoLinksSpec !== null ? { autolinks: autoLinksSpec } : {}),
       updatedAt,
       deckId,
     },
@@ -411,7 +435,7 @@ function getDeckStorageKey() {
   return deckStorageKey;
 }
 
-function loadPersistedDeck() {
+async function loadPersistedDeck() {
   try {
     const key = getDeckStorageKey();
     const stored = localStorage.getItem(key);
@@ -423,6 +447,7 @@ function loadPersistedDeck() {
     if (payload.theme && typeof payload.theme === 'object') {
       applySharedThemeHook(payload.theme);
     }
+    await applyDeckAutoLinksHook(extractAutoLinksSpec(payload));
 
     try {
       validateSlides(payload.slides);
@@ -470,7 +495,7 @@ function stashCorruptDeck(key, raw) {
 }
 
 export function persistSlides(options = {}) {
-  const { suppressWarning = false, silent = false, customName } = options;
+  const { suppressWarning = false, silent = false, customName, autolinks } = options;
   if (!Array.isArray(slides)) return false;
 
   const needsNewId = !activeDeckId;
@@ -519,6 +544,13 @@ export function persistSlides(options = {}) {
       nextMeta.customName = true;
     } else {
       delete nextMeta.customName;
+    }
+    if (autolinks !== undefined) {
+      if (autolinks === null || autolinks === false) {
+        delete nextMeta.autolinks;
+      } else {
+        nextMeta.autolinks = autolinks;
+      }
     }
 
     const payload = {

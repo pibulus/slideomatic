@@ -2,10 +2,10 @@ import { debug } from './constants.js';
 import { autoLinkConfigs } from './state.js';
 import { slidesRoot } from './dom-refs.js';
 import { createImage, createImagePlaceholder, normalizeOrientation, generateGraphImage } from './image-render.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, escapeRegExp } from './utils.js';
 import { getAccessibleTextColor } from './theme-manager.js';
 import { setActiveFrame } from './navigation.js';
-import { isMultiFrame, getFrameAt } from './slide-frames.js';
+import { isMultiFrame, getFrameAt, getUnitLayers, getUnitHotspots } from './slide-frames.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Slide Rendering Module
@@ -171,6 +171,7 @@ function buildSlide(slide, index, rendererMap = renderers) {
     });
 
     section.appendChild(content);
+    attachZLayerChrome(content, slide, slide);
 
     const overviewLabel =
         manualBadgeValue ||
@@ -247,6 +248,7 @@ function buildMultiFrameSlide(slide, index, rendererMap = renderers) {
             content.appendChild(frameEl.firstChild);
         }
         frameEl.appendChild(content);
+        attachZLayerChrome(content, frame, slide);
         track.appendChild(frameEl);
     });
 
@@ -464,7 +466,7 @@ export function renderStandardSlide(section, slide) {
         const imageElement = createImage(slide.image, 'slide__image', {
             orientationTarget: section,
         });
-        wrapper.appendChild(imageElement);
+        attachImageWithHotspots(wrapper, imageElement, slide);
         section.appendChild(wrapper);
         if (visualStage.childNodes.length > 0) {
             textGroup.append(...visualStage.childNodes);
@@ -522,7 +524,7 @@ export function renderImageSlide(section, slide) {
     const imageElement = createImage(imageObj, 'slide__image slide__image--full', {
         orientationTarget: section,
     });
-    wrapper.appendChild(imageElement);
+    attachImageWithHotspots(wrapper, imageElement, slide);
 
     if (slide.caption) {
         const caption = document.createElement('div');
@@ -1143,22 +1145,201 @@ function parseMarkdown(text) {
 
     let safe = escapeHtml(text);
 
+    // Protect inline `code` spans before emphasis/link/#layer parsing so literal
+    // syntax examples like `[phrase](#layer:id)` stay intact inside <code>.
+    const codeSpans = [];
+    safe = safe.replace(/`([^`]+)`/g, (_match, code) => {
+        const token = `\uE000CODE${codeSpans.length}\uE001`;
+        codeSpans.push(`<code>${code}</code>`);
+        return token;
+    });
+
     safe = safe
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/__(.+?)__/g, '<strong>$1</strong>')
         .replace(/(?<!\w)\*([^*]+?)\*(?!\w)/g, '<em>$1</em>')
-        .replace(/(?<!\w)_([^_]+?)_(?!\w)/g, '<em>$1</em>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>');
+        .replace(/(?<!\w)_([^_]+?)_(?!\w)/g, '<em>$1</em>');
 
     safe = safe.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, linkText, url) => {
-        const sanitizedUrl = sanitizeUrl(url);
+        const trimmedUrl = String(url || '').trim();
+        if (/^#layer:/i.test(trimmedUrl)) {
+            const rawId = trimmedUrl.slice(7).trim();
+            if (!rawId) {
+                return linkText;
+            }
+            return `<button type="button" class="z-trigger" data-layer-id="${rawId}"><span class="z-trigger__text">${linkText}</span><span class="z-trigger__plus" aria-hidden="true">+</span></button>`;
+        }
+        const sanitizedUrl = sanitizeUrl(trimmedUrl);
         if (!sanitizedUrl) {
             return linkText;
         }
         return `<a href="${sanitizedUrl}" rel="noopener noreferrer">${linkText}</a>`;
     });
 
+    if (codeSpans.length > 0) {
+        safe = safe.replace(/\uE000CODE(\d+)\uE001/g, (_m, idx) => codeSpans[Number(idx)] ?? '');
+    }
+
     return safe;
+}
+
+function attachImageWithHotspots(wrapper, imageElement, unit) {
+    const hotspots = unit?.image?.src ? getUnitHotspots(unit) : [];
+    if (!hotspots.length) {
+        wrapper.appendChild(imageElement);
+        return;
+    }
+
+    const stage = document.createElement('div');
+    stage.className = 'slide__image-stage';
+    stage.appendChild(imageElement);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'z-hotspots';
+    overlay.setAttribute('role', 'group');
+    overlay.setAttribute('aria-label', 'Image hotspots');
+
+    hotspots.forEach((hotspot) => {
+        const hasInlineContent = Boolean(
+            hotspot.title ||
+            hotspot.body ||
+            hotspot.image ||
+            hotspot.code ||
+            hotspot.chart ||
+            hotspot.table ||
+            hotspot.video ||
+            hotspot.embed
+        );
+        if (!hotspot.layer && !hasInlineContent) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'z-hotspot';
+        btn.style.left = `${hotspot.x}%`;
+        btn.style.top = `${hotspot.y}%`;
+        btn.dataset.hotspotIndex = String(hotspot.index);
+        if (hotspot.layer) {
+            btn.dataset.layerId = hotspot.layer;
+        }
+        if (hasInlineContent) {
+            btn.dataset.hotspotInline = 'true';
+        }
+        btn.setAttribute('aria-haspopup', 'dialog');
+        const fallbackLabel = hotspot.ariaLabel || hotspot.title || `Inspect point ${hotspot.label}`;
+        btn.setAttribute('aria-label', fallbackLabel);
+        btn.title = fallbackLabel;
+
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'z-hotspot__label';
+        labelSpan.textContent = hotspot.label;
+        btn.appendChild(labelSpan);
+
+        overlay.appendChild(btn);
+    });
+
+    if (overlay.childNodes.length > 0) {
+        wrapper.classList.add('has-hotspots');
+        stage.appendChild(overlay);
+        wrapper.appendChild(stage);
+    } else {
+        wrapper.appendChild(imageElement);
+    }
+}
+
+function attachZLayerChrome(contentEl, unit, rootSlide) {
+    if (!contentEl) return;
+    const layers = getUnitLayers(unit, rootSlide);
+    const layerMap = new Map(layers.map((layer) => [layer.id, layer]));
+    const referencedIds = new Set();
+
+    // Validate inline [text](#layer:id) triggers against declared layers
+    contentEl.querySelectorAll('button.z-trigger[data-layer-id]').forEach((btn) => {
+        const id = btn.getAttribute('data-layer-id') || '';
+        const matched = layerMap.get(id);
+        if (!matched) {
+            const textWrap = btn.querySelector('.z-trigger__text');
+            const frag = document.createDocumentFragment();
+            if (textWrap) {
+                while (textWrap.firstChild) {
+                    frag.appendChild(textWrap.firstChild);
+                }
+            } else {
+                frag.appendChild(document.createTextNode(btn.textContent || ''));
+            }
+            btn.replaceWith(frag);
+            return;
+        }
+        referencedIds.add(id);
+        btn.setAttribute('aria-haspopup', 'dialog');
+        if (!btn.title) {
+            btn.title = `Explore: ${matched.title || matched.label}`;
+        }
+    });
+
+    // Reconcile image hotspot pins against layers and drop dead pins
+    contentEl.querySelectorAll('button.z-hotspot').forEach((btn) => {
+        const id = btn.getAttribute('data-layer-id') || '';
+        const hasInline = btn.dataset.hotspotInline === 'true';
+        const matched = id ? layerMap.get(id) : null;
+        if (matched) {
+            referencedIds.add(id);
+            const existingLabel = btn.getAttribute('aria-label') || '';
+            if (!existingLabel || existingLabel.startsWith('Inspect point ')) {
+                const betterLabel = matched.title || matched.label;
+                if (betterLabel) {
+                    btn.setAttribute('aria-label', betterLabel);
+                    btn.title = betterLabel;
+                }
+            }
+        } else if (!hasInline) {
+            btn.remove();
+        }
+    });
+
+    // Clean up empty hotspot overlays if all pins were invalid
+    contentEl.querySelectorAll('.z-hotspots').forEach((overlay) => {
+        if (!overlay.querySelector('.z-hotspot')) {
+            overlay.closest('.slide__image-wrapper')?.classList.remove('has-hotspots');
+            overlay.remove();
+        }
+    });
+
+    if (!layers.length) return;
+
+    const pillLayers = layers.filter((layer) => {
+        if (layer.pill === false) return false;
+        if (layer.pill === true) return true;
+        return !referencedIds.has(layer.id);
+    });
+
+    if (!pillLayers.length) return;
+
+    const strip = document.createElement('div');
+    strip.className = 'z-layer-strip';
+    strip.setAttribute('role', 'group');
+    strip.setAttribute('aria-label', 'Explore deeper layers');
+
+    pillLayers.forEach((layer) => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'z-layer-pill';
+        pill.dataset.layerId = layer.id;
+        pill.setAttribute('aria-haspopup', 'dialog');
+
+        const plus = document.createElement('span');
+        plus.className = 'z-layer-pill__plus';
+        plus.setAttribute('aria-hidden', 'true');
+        plus.textContent = '+';
+
+        const label = document.createElement('span');
+        label.className = 'z-layer-pill__label';
+        label.textContent = layer.label;
+
+        pill.append(plus, label);
+        strip.appendChild(pill);
+    });
+
+    contentEl.appendChild(strip);
 }
 
 function sanitizeUrl(url) {
@@ -1216,7 +1397,7 @@ function applyAutoLinksToElement(element) {
             if (!node || !node.nodeValue || !node.nodeValue.trim()) {
                 return NodeFilter.FILTER_REJECT;
             }
-            if (node.parentElement && node.parentElement.closest('a')) {
+            if (node.parentElement && node.parentElement.closest('a, button, code, pre')) {
                 return NodeFilter.FILTER_REJECT;
             }
             return NodeFilter.FILTER_ACCEPT;
@@ -1302,6 +1483,30 @@ function buildAutoLinkHref(text, config) {
     return `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
         query
     )}`;
+}
+
+/**
+ * Compile autolink rule objects into whole-term case-insensitive RegExp matchers
+ * so terms like "Nike" never match inside unrelated words.
+ */
+export function compileAutoLinkConfigs(links = []) {
+    if (!Array.isArray(links)) return [];
+    return links
+        .filter((link) => Boolean(link && typeof link.term === 'string' && link.term.trim()))
+        .map((link) => {
+            const term = link.term.trim();
+            const escaped = escapeRegExp(term);
+            const leading = /^[\p{L}\p{N}_]/u.test(term) ? '(?<![\\p{L}\\p{N}_])' : '';
+            const trailing = /[\p{L}\p{N}_]$/u.test(term) ? '(?![\\p{L}\\p{N}_])' : '';
+            return {
+                term,
+                search: link.search,
+                url: link.url,
+                urlTemplate: link.urlTemplate,
+                openInNewTab: link.openInNewTab !== false,
+                regex: new RegExp(`${leading}${escaped}${trailing}`, 'giu'),
+            };
+        });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1583,6 +1788,14 @@ export function createTableBlock(spec = {}) {
     return wrap;
 }
 
+export function formatChartValue(value, prefix = '', unit = '') {
+    const num = Number(value) || 0;
+    if (num < 0) {
+        return `-${prefix}${Math.abs(num)}${unit}`;
+    }
+    return `${prefix}${num}${unit}`;
+}
+
 export function createVectorChart(spec = {}) {
     const kind = String(spec.chart || spec.type || 'bar').toLowerCase();
     const unit = spec.unit ? String(spec.unit) : '';
@@ -1615,7 +1828,11 @@ export function createVectorChart(spec = {}) {
         return figure;
     }
 
+    const hasNegative = items.some((d) => d.value < 0);
     const maxVal = Math.max(...items.map((d) => Math.abs(d.value)), 1);
+    const maxPos = Math.max(0, ...items.map((d) => d.value));
+    const maxNeg = Math.max(0, ...items.map((d) => -d.value));
+    const divergingSpan = (maxPos + maxNeg) || 1;
     const paletteVars = [
         'var(--color-surface, #ff9ff3)',
         'var(--color-accent, #feca57)',
@@ -1662,7 +1879,7 @@ export function createVectorChart(spec = {}) {
             label.textContent = item.label;
             const val = document.createElement('span');
             val.className = 'vector-chart__legend-value';
-            val.textContent = `${prefix}${item.value}${unit}`;
+            val.textContent = formatChartValue(item.value, prefix, unit);
             row.append(swatch, label, val);
             legend.appendChild(row);
         });
@@ -1671,29 +1888,67 @@ export function createVectorChart(spec = {}) {
         return figure;
     }
 
+    if (hasNegative) {
+        figure.classList.add('vector-chart--diverging');
+    }
+
     if (kind === 'hbar') {
         const list = document.createElement('div');
         list.className = 'vector-chart__hbars';
+        const zeroPct = hasNegative ? (maxNeg / divergingSpan) * 100 : 0;
+
         items.forEach((item, idx) => {
-            const pct = Math.max(4, Math.round((Math.abs(item.value) / maxVal) * 100));
+            const sign = item.value < 0 ? 'negative' : item.value > 0 ? 'positive' : 'zero';
             const row = document.createElement('div');
             row.className = 'vector-chart__hbar-row';
+            row.dataset.sign = sign;
 
             const label = document.createElement('span');
             label.className = 'vector-chart__hbar-label';
             label.textContent = item.label;
 
             const track = document.createElement('div');
-            track.className = 'vector-chart__hbar-track';
-            const fill = document.createElement('div');
-            fill.className = 'vector-chart__hbar-fill';
-            fill.style.width = `${pct}%`;
-            fill.style.background = paletteVars[idx % paletteVars.length];
-            track.appendChild(fill);
+            track.className = `vector-chart__hbar-track${hasNegative ? ' vector-chart__hbar-track--diverging' : ''}`;
+
+            if (hasNegative) {
+                const zeroLine = document.createElement('span');
+                zeroLine.className = 'vector-chart__zero-line vector-chart__zero-line--v';
+                zeroLine.style.left = `${zeroPct.toFixed(2)}%`;
+                zeroLine.setAttribute('aria-hidden', 'true');
+                track.appendChild(zeroLine);
+
+                const rawPct = (Math.abs(item.value) / divergingSpan) * 100;
+                const widthPct = item.value === 0 ? 0 : Math.max(2, Number(rawPct.toFixed(2)));
+                const fill = document.createElement('div');
+                fill.className = `vector-chart__hbar-fill${sign === 'negative' ? ' vector-chart__hbar-fill--negative' : ''}`;
+                fill.dataset.sign = sign;
+                fill.style.width = `${widthPct}%`;
+                if (sign === 'negative') {
+                    fill.style.left = `${Math.max(0, zeroPct - widthPct).toFixed(2)}%`;
+                } else {
+                    fill.style.left = `${zeroPct.toFixed(2)}%`;
+                    fill.style.background = paletteVars[idx % paletteVars.length];
+                }
+                if (sign === 'zero') {
+                    fill.style.borderWidth = '0';
+                }
+                track.appendChild(fill);
+            } else {
+                const pct = item.value === 0 ? 0 : Math.max(4, Math.round((item.value / maxVal) * 100));
+                const fill = document.createElement('div');
+                fill.className = 'vector-chart__hbar-fill';
+                fill.dataset.sign = sign;
+                fill.style.width = `${pct}%`;
+                fill.style.background = paletteVars[idx % paletteVars.length];
+                if (sign === 'zero') {
+                    fill.style.borderWidth = '0';
+                }
+                track.appendChild(fill);
+            }
 
             const val = document.createElement('span');
-            val.className = 'vector-chart__hbar-value';
-            val.textContent = `${prefix}${item.value}${unit}`;
+            val.className = `vector-chart__hbar-value${sign === 'negative' ? ' vector-chart__hbar-value--negative' : ''}`;
+            val.textContent = formatChartValue(item.value, prefix, unit);
 
             row.append(label, track, val);
             list.appendChild(row);
@@ -1705,22 +1960,57 @@ export function createVectorChart(spec = {}) {
     // Default: vertical bar chart ("bar")
     const cols = document.createElement('div');
     cols.className = 'vector-chart__bars';
+    const zeroFromTopPct = hasNegative ? (maxPos / divergingSpan) * 100 : 100;
+    const zeroFromBottomPct = hasNegative ? (maxNeg / divergingSpan) * 100 : 0;
+
     items.forEach((item, idx) => {
-        const pct = Math.max(6, Math.round((Math.abs(item.value) / maxVal) * 100));
+        const sign = item.value < 0 ? 'negative' : item.value > 0 ? 'positive' : 'zero';
         const col = document.createElement('div');
         col.className = 'vector-chart__bar-col';
+        col.dataset.sign = sign;
 
         const val = document.createElement('span');
-        val.className = 'vector-chart__bar-value';
-        val.textContent = `${prefix}${item.value}${unit}`;
+        val.className = `vector-chart__bar-value${sign === 'negative' ? ' vector-chart__bar-value--negative' : ''}`;
+        val.textContent = formatChartValue(item.value, prefix, unit);
 
         const well = document.createElement('div');
-        well.className = 'vector-chart__bar-well';
-        const bar = document.createElement('div');
-        bar.className = 'vector-chart__bar-fill';
-        bar.style.height = `${pct}%`;
-        bar.style.background = paletteVars[idx % paletteVars.length];
-        well.appendChild(bar);
+        well.className = `vector-chart__bar-well${hasNegative ? ' vector-chart__bar-well--diverging' : ''}`;
+
+        if (hasNegative) {
+            const zeroLine = document.createElement('span');
+            zeroLine.className = 'vector-chart__zero-line vector-chart__zero-line--h';
+            zeroLine.style.top = `${zeroFromTopPct.toFixed(2)}%`;
+            zeroLine.setAttribute('aria-hidden', 'true');
+            well.appendChild(zeroLine);
+
+            const rawPct = (Math.abs(item.value) / divergingSpan) * 100;
+            const heightPct = item.value === 0 ? 0 : Math.max(3, Number(rawPct.toFixed(2)));
+            const bar = document.createElement('div');
+            bar.className = `vector-chart__bar-fill${sign === 'negative' ? ' vector-chart__bar-fill--negative' : ''}`;
+            bar.dataset.sign = sign;
+            bar.style.height = `${heightPct}%`;
+            if (sign === 'negative') {
+                bar.style.top = `${zeroFromTopPct.toFixed(2)}%`;
+            } else {
+                bar.style.bottom = `${zeroFromBottomPct.toFixed(2)}%`;
+                bar.style.background = paletteVars[idx % paletteVars.length];
+            }
+            if (sign === 'zero') {
+                bar.style.borderWidth = '0';
+            }
+            well.appendChild(bar);
+        } else {
+            const pct = item.value === 0 ? 0 : Math.max(6, Math.round((item.value / maxVal) * 100));
+            const bar = document.createElement('div');
+            bar.className = 'vector-chart__bar-fill';
+            bar.dataset.sign = sign;
+            bar.style.height = `${pct}%`;
+            bar.style.background = paletteVars[idx % paletteVars.length];
+            if (sign === 'zero') {
+                bar.style.borderWidth = '0';
+            }
+            well.appendChild(bar);
+        }
 
         const label = document.createElement('span');
         label.className = 'vector-chart__bar-label';

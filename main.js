@@ -6,7 +6,7 @@ import {
   getCurrentThemePath,
   LOCAL_THEME_SOURCE,
 } from './modules/theme-manager.js';
-import { deriveDeckName, escapeRegExp } from './modules/utils.js';
+import { deriveDeckName } from './modules/utils.js';
 
 import {
   cleanupSlideAssets,
@@ -19,7 +19,9 @@ import {
   createSlide,
   renderLoadError,
   renderEmptyState,
+  compileAutoLinkConfigs,
 } from './modules/slide-rendering.js';
+import { initZLayers } from './modules/z-layers.js';
 import { validateSlides } from './modules/validation.js';
 import { showHudStatus, hideHudStatus } from './modules/hud.js';
 import { initRadioDock, setRadioDockHidden } from './modules/radio-dock.js';
@@ -159,6 +161,7 @@ registerDeckPersistenceHooks({
   updateDeckNameDisplay,
   getSlideTemplate,
   applySharedTheme: applySharedThemeFromShare,
+  applyDeckAutoLinks,
   getCurrentTheme,
   requestSharePassword,
 });
@@ -180,6 +183,7 @@ registerSlideActionHooks({
   getCurrentTheme,
   applyTheme,
   setCurrentTheme,
+  applyDeckAutoLinks,
   deriveDeckName,
   onDeckRestored: () => {
     if (editDrawerInstance?.isOpen) {
@@ -357,27 +361,35 @@ function showSaveStatus(state = 'saved') {
   }
 }
 
-async function loadAutoLinks() {
+let cachedDefaultAutoLinks = null;
+
+async function fetchDefaultAutoLinks() {
+  if (Array.isArray(cachedDefaultAutoLinks)) {
+    return cachedDefaultAutoLinks;
+  }
   try {
     const response = await fetch('/autolinks.json', { cache: 'no-store' });
-    if (!response.ok) return;
+    if (!response.ok) return [];
     const links = await response.json();
-    if (!Array.isArray(links)) return;
-    const processedLinks = links
-      .filter((link) => Boolean(link?.term))
-      .map((link) => ({
-        term: link.term,
-        search: link.search,
-        url: link.url,
-        urlTemplate: link.urlTemplate,
-        openInNewTab: link.openInNewTab !== false,
-        regex: new RegExp(escapeRegExp(link.term), 'gi'),
-      }));
-    setAutoLinkConfigs(processedLinks);
+    cachedDefaultAutoLinks = Array.isArray(links) ? links : [];
+    return cachedDefaultAutoLinks;
   } catch (error) {
     console.warn('Unable to load autolinks.json', error);
-    setAutoLinkConfigs([]);
+    return [];
   }
+}
+
+async function applyDeckAutoLinks(spec) {
+  if (spec === true) {
+    const links = await fetchDefaultAutoLinks();
+    setAutoLinkConfigs(compileAutoLinkConfigs(links));
+    return;
+  }
+  if (Array.isArray(spec) && spec.length > 0) {
+    setAutoLinkConfigs(compileAutoLinkConfigs(spec));
+    return;
+  }
+  setAutoLinkConfigs([]);
 }
 
 let activeDrawerTab = 'slide';
@@ -697,9 +709,9 @@ async function initDeckWithTheme() {
   // Initialize password modal BEFORE loadSlides() so locked /s/:slug shares
   // show our warm custom modal instead of falling back to window.prompt().
   initSharePasswordModal();
+  initZLayers();
 
   await loadAndApplyTheme();
-  await loadAutoLinks();
   syncThemeSelectUI();
 
   let loadedSlides = null;

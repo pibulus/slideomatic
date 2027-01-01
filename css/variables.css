@@ -168,9 +168,11 @@
   --z-drawer: 1000;
   --z-slide-index: 1200;
   --z-loading: 9999;
-  --z-modal: 10000;          /* base modal layer (image modal) */
+  --z-zlayer: 10000;         /* Z-axis depth card modal (below image lightbox) */
+  --z-modal: 10000;          /* base modal layer */
   --z-modal-raised: 10001;   /* standard modals: notes, settings, modal-base */
   --z-modal-top: 10002;      /* share + studio console, above standard modals */
+  --z-image-modal: 10002;    /* full-screen image lightbox, stacks above Z-layers */
   --z-hints: 10003;          /* help overlay above all modals */
   --z-share-protect: 10004;  /* protective cover, top of the modal stack */
   --z-popover: 10005;        /* custom select dropdowns & quick popovers */

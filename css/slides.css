@@ -2530,11 +2530,62 @@ div.image-placeholder-wrapper .image-placeholder {
   padding: 3px;
 }
 
+.vector-chart__bar-well--diverging {
+  position: relative;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+
 .vector-chart__bar-fill {
   width: 100%;
   border: 2px solid var(--warm-black, #1e1714);
   border-radius: 3px;
   transition: height 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.vector-chart__bar-well--diverging .vector-chart__bar-fill {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  width: auto;
+}
+
+.vector-chart__bar-fill--negative,
+.vector-chart__hbar-fill--negative {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(var(--warm-black-rgb), 0.14) 0 4px,
+      transparent 4px 9px
+    ),
+    var(--riso-red, #FF665E);
+}
+
+.vector-chart__bar-value--negative,
+.vector-chart__hbar-value--negative {
+  color: #9f2d20;
+}
+
+.vector-chart__zero-line {
+  position: absolute;
+  background: var(--warm-black, #1e1714);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vector-chart__zero-line--h {
+  left: 0;
+  right: 0;
+  height: 2px;
+  transform: translateY(-1px);
+}
+
+.vector-chart__zero-line--v {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
 }
 
 .vector-chart__bar-label {
@@ -2577,9 +2628,22 @@ div.image-placeholder-wrapper .image-placeholder {
   align-items: stretch;
 }
 
+.vector-chart__hbar-track--diverging {
+  position: relative;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+
 .vector-chart__hbar-fill {
   border: 1.5px solid var(--warm-black, #1e1714);
   border-radius: 3px;
+}
+
+.vector-chart__hbar-track--diverging .vector-chart__hbar-fill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
 }
 
 .vector-chart__hbar-value {
@@ -2589,6 +2653,18 @@ div.image-placeholder-wrapper .image-placeholder {
   min-width: 48px;
   text-align: right;
   color: var(--warm-black, #1e1714);
+}
+
+@media (max-width: 560px) {
+  .vector-chart__hbar-row {
+    grid-template-columns: 1fr auto;
+    gap: 6px 10px;
+  }
+
+  .vector-chart__hbar-track {
+    grid-column: 1 / -1;
+    order: 3;
+  }
 }
 
 .vector-chart__donut-wrap {

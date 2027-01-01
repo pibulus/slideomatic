@@ -120,7 +120,9 @@ function prepareClone(node) {
   node.classList.remove('is-active', 'is-active-frame', 'is-leaving', 'is-scrollable');
 
   // Remove interactive overlays not meant for static PDF pages
-  node.querySelectorAll('.slide__frame-rail, .slide__frame-cue, .image-placeholder__magic-btn').forEach((el) => el.remove());
+  node
+    .querySelectorAll('.slide__frame-rail, .slide__frame-cue, .image-placeholder__magic-btn, .z-layer-strip, .z-hotspots, .z-trigger__plus')
+    .forEach((el) => el.remove());
 
   // Replace cross-origin iframes in the PDF clone with a clean static card
   node.querySelectorAll('iframe.video-card__iframe').forEach((iframe) => {

@@ -575,6 +575,12 @@ function mergeUnitWithTemplate(template, currentUnit) {
 
   if (currentUnit.notes) merged.notes = currentUnit.notes;
   if (currentUnit.speaker_notes) merged.speaker_notes = currentUnit.speaker_notes;
+  if (Array.isArray(currentUnit.layers) && currentUnit.layers.length > 0) {
+    merged.layers = deepClone(currentUnit.layers);
+  }
+  if (Array.isArray(currentUnit.hotspots) && currentUnit.hotspots.length > 0) {
+    merged.hotspots = deepClone(currentUnit.hotspots);
+  }
   if (currentUnit.badge && targetType !== 'title') merged.badge = currentUnit.badge;
 
   return merged;

@@ -29,6 +29,7 @@ import { clamp } from './utils.js';
 import { slidesRoot, currentCounter, totalCounter, progressBar } from './dom-refs.js';
 import { loadLazyImage } from './lazy-images.js';
 import { closeSlideIndex, updateSlideIndexHighlight } from './slide-index.js';
+import { closeZLayer } from './z-layers.js';
 import { refreshSpeakerNotes } from './speaker-notes.js';
 import { getFrameCount, clampFrameIndex } from './slide-frames.js';
 import { vibrate } from './haptics.js';
@@ -230,6 +231,8 @@ export function setActiveFrame(nextFrameIndex, { scroll = true } = {}) {
     return false;
   }
 
+  closeZLayer({ restoreFocus: false });
+
   if (isEditDrawerOpen && clamped !== currentFrameIndex) {
     flushEditDrawerHook(getEditDrawerContextHook());
   }
@@ -335,6 +338,7 @@ export function toggleOverview() {
 
 export function enterOverview() {
   closeSlideIndex();
+  closeZLayer({ restoreFocus: false });
   closeThemeDrawerHook();
   disconnectFrameObserver();
   document.body.dataset.mode = 'overview';
@@ -496,6 +500,8 @@ export function setActiveSlide(nextIndex, nextFrame = 0) {
     exitOverview(clamped);
     return;
   }
+
+  closeZLayer({ restoreFocus: false });
 
   const targetSlideData = slides[clamped];
   const resolvedFrame = clampFrameIndex(targetSlideData, nextFrame);

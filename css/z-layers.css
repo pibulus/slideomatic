@@ -1,0 +1,562 @@
+/* ===================================================================
+   Z-AXIS LAYERS — Inline Triggers, Pill Strip, Image Hotspots & Modal
+   -------------------------------------------------------------------
+   Soft Neo Toybrut depth cards ("Would You Like To Know More?").
+   Slide chrome uses guaranteed warm-paper contrast so dark, neon, or
+   pixel themes never obscure interactive triggers or depth cards.
+   ================================================================ */
+
+/* --- 1. Inline "Know More" Trigger ([phrase](#layer:id)) --- */
+.z-trigger {
+  appearance: none;
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.z-trigger__text {
+  font-weight: var(--weight-strong, 700);
+  text-decoration: underline dotted var(--color-link-accent, var(--color-accent, #FF48B0));
+  text-decoration-thickness: 2.5px;
+  text-underline-offset: 0.2em;
+  transition: text-decoration-style 120ms ease, color 120ms ease;
+}
+
+.z-trigger__plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.2em;
+  height: 1.2em;
+  margin-left: 0.26em;
+  vertical-align: 0.08em;
+  border-radius: 999px;
+  border: 2px solid var(--warm-black, #1e1714);
+  background: var(--badge-bg, var(--riso-yellow, #FFE800));
+  color: var(--badge-color, var(--warm-black, #1e1714));
+  font-family: var(--ui-font-mono);
+  font-size: 0.66em;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 1.5px 1.5px 0 rgba(var(--warm-black-rgb), 0.28);
+  transition: transform 140ms var(--ease-smooth, ease-out), box-shadow 140ms ease;
+}
+
+.z-trigger:hover .z-trigger__text,
+.z-trigger:focus-visible .z-trigger__text {
+  text-decoration-style: solid;
+}
+
+.z-trigger:hover .z-trigger__plus,
+.z-trigger:focus-visible .z-trigger__plus {
+  transform: translate(-1px, -1px) scale(1.1);
+  box-shadow: 2.5px 2.5px 0 rgba(var(--warm-black-rgb), 0.32);
+}
+
+.z-trigger:active .z-trigger__plus {
+  transform: translate(1px, 1px) scale(0.96);
+  box-shadow: none;
+}
+
+.z-trigger:focus-visible {
+  outline: 2.5px solid var(--color-link-accent, var(--riso-blue, #0078BF));
+  outline-offset: 3px;
+}
+
+/* --- 2. Slide-Level "Would You Like To Know More?" Pill Strip --- */
+.z-layer-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: clamp(8px, 1.8vh, 18px);
+}
+
+.slide--image .z-layer-strip {
+  justify-content: center;
+  margin-top: clamp(12px, 2vh, 20px);
+}
+
+/* Give stacked standard slides extra vertical room when a Z-layer pill strip sits below an image */
+.slide--standard:not(.slide--layout-image-right):not(.slide--layout-image-left):has(.z-layer-strip) .slide__image-wrapper {
+  --single-image-max-h: clamp(175px, calc(100dvh - var(--hud-clearance) - 440px), 35dvh);
+}
+
+.z-layer-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 16px 8px 10px;
+  border: 2.5px solid var(--warm-black, #1e1714);
+  border-radius: 999px;
+  background: var(--warm-white, #fffef7);
+  color: var(--warm-black, #1e1714);
+  font-family: var(--ui-font-sans);
+  font-size: clamp(0.84rem, 1.35vw, 0.96rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.24);
+  transition: transform 130ms var(--ease-smooth, ease-out), box-shadow 130ms ease, background 120ms ease;
+}
+
+.z-layer-pill__plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 2px solid var(--warm-black, #1e1714);
+  background: var(--badge-bg, var(--riso-yellow, #FFE800));
+  color: var(--badge-color, var(--warm-black, #1e1714));
+  font-family: var(--ui-font-mono);
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.z-layer-pill:hover,
+.z-layer-pill:focus-visible {
+  transform: translate(-1.5px, -1.5px);
+  box-shadow: 4.5px 4.5px 0 rgba(var(--warm-black-rgb), 0.28);
+  background: var(--ui-panel, #fbf1e4);
+}
+
+.z-layer-pill:active {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: none;
+}
+
+.z-layer-pill:focus-visible {
+  outline: 2.5px solid var(--riso-blue, #0078BF);
+  outline-offset: 2px;
+}
+
+/* --- 3. Visual Image Hotspots (Shrink-Wrapped Stage + Numbered Pins) --- */
+.slide__image-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  line-height: 0;
+}
+
+.slide__image-stage > .slide__image {
+  display: block;
+}
+
+.slide__image-wrapper.has-hotspots {
+  overflow: visible;
+}
+
+.z-hotspots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.z-hotspot {
+  appearance: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 2.5px solid var(--warm-black, #1e1714);
+  background: var(--riso-yellow, #FFE800);
+  color: var(--warm-black, #1e1714);
+  font-family: var(--ui-font-mono);
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow:
+    3px 3px 0 var(--warm-black, #1e1714),
+    0 0 0 3px rgba(var(--warm-white-rgb), 0.9);
+  transition: transform 150ms var(--ease-smooth, ease-out), box-shadow 150ms ease, background 120ms ease;
+}
+
+/* Expand touch target cleanly to >=44px without bloating pin visuals */
+.z-hotspot::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+}
+
+.z-hotspot::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  border: 2px solid var(--riso-yellow, #FFE800);
+  opacity: 0;
+  pointer-events: none;
+  animation: zHotspotPulse 2.6s ease-out infinite;
+}
+
+@keyframes zHotspotPulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  75%, 100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.z-hotspot:hover,
+.z-hotspot:focus-visible {
+  transform: translate(-50%, -50%) scale(1.12);
+  background: var(--riso-pink, #FF48B0);
+  color: var(--warm-white, #fffef7);
+  box-shadow:
+    4px 4px 0 var(--warm-black, #1e1714),
+    0 0 0 3px rgba(var(--warm-white-rgb), 0.96);
+  z-index: 4;
+}
+
+.z-hotspot:active {
+  transform: translate(-50%, -50%) scale(0.98);
+  box-shadow: 1px 1px 0 var(--warm-black, #1e1714);
+}
+
+.z-hotspot:focus-visible {
+  outline: 3px solid var(--riso-blue, #0078BF);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .z-hotspot::before {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Overview mode: let clicks select the slide instead of opening Z-layers */
+body[data-mode="overview"] .z-trigger,
+body[data-mode="overview"] .z-layer-strip,
+body[data-mode="overview"] .z-hotspot {
+  pointer-events: none;
+}
+
+/* --- 4. Z-Axis Layer Card Modal (Soft Neo Toybrut Placard) --- */
+.z-layer-modal {
+  /* Stack below .image-modal (10002) so clicking an image inside a Z-layer
+     opens the full-screen lightbox cleanly on top of the Z-card. */
+  z-index: var(--z-zlayer, 10000);
+
+  /* Isolate slide-content tokens onto warm paper so appendBody() charts,
+     callouts, tables, and bullets stay WCAG-legible under every theme. */
+  --color-bg: var(--ui-surface, #fffef7);
+  --color-surface: #ffe8a3;
+  --color-surface-alt: #c5e8ff;
+  --color-accent: #ff9ff3;
+  --color-ink: var(--ui-ink, #1e1714);
+  --color-muted: var(--ui-muted, #57524e);
+  --color-border: var(--ui-ink, #1e1714);
+  --color-surface-ink: var(--ui-ink, #1e1714);
+  --color-surface-muted: var(--ui-muted, #57524e);
+  --color-link-accent: var(--riso-blue, #0078BF);
+  --badge-bg: var(--riso-yellow, #FFE800);
+  --badge-color: var(--ui-ink, #1e1714);
+  --border-width: 2.5px;
+}
+
+.z-layer-modal__backdrop {
+  background: rgba(var(--warm-black-rgb), 0.54);
+  backdrop-filter: blur(5px);
+}
+
+.z-layer-modal__card {
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100dvh - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  transform: scale(0.94) translateY(16px);
+  transition: transform 240ms var(--ease-smooth, ease-out);
+}
+
+.z-layer-modal.is-open .z-layer-modal__card {
+  transform: scale(1) translateY(0);
+}
+
+.z-layer-modal__header {
+  padding: 18px 22px;
+  background: var(--ui-panel, #fbf1e4);
+  border-bottom: 2.5px solid var(--ui-ink, #1e1714);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.z-layer-modal__heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.z-layer-modal__eyebrow {
+  font-family: var(--ui-font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--ui-muted, #57524e);
+}
+
+.z-layer-modal__title {
+  margin: 0;
+  font-family: var(--ui-font-sans);
+  font-size: clamp(1.25rem, 2.4vw, 1.65rem);
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink, #1e1714);
+}
+
+.z-layer-modal__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(18px, 3vw, 26px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-family: var(--ui-font-body, var(--ui-font-sans));
+  color: var(--ui-ink, #1e1714);
+}
+
+.z-layer-modal__body > p {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.62;
+  font-weight: 500;
+}
+
+.z-layer-modal__body > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.z-layer-modal__body > ul li {
+  position: relative;
+  padding-left: 20px;
+  font-size: 1rem;
+  line-height: 1.55;
+  font-weight: 500;
+}
+
+.z-layer-modal__body > ul li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.52em;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--riso-pink, #FF48B0);
+  border: 1.5px solid var(--ui-ink, #1e1714);
+}
+
+.z-layer-modal__body .body-heading {
+  margin: 6px 0 0;
+  font-family: var(--ui-font-sans);
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--ui-ink, #1e1714);
+}
+
+.z-layer-modal__body code {
+  font-family: var(--ui-font-mono);
+  font-size: 0.88em;
+  padding: 0.12em 0.42em;
+  border-radius: 6px;
+  background: var(--ui-panel, #fbf1e4);
+  border: 1.5px solid rgba(var(--warm-black-rgb), 0.18);
+}
+
+.z-layer-modal__body pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.z-layer-modal__body a {
+  color: var(--riso-blue, #0078BF);
+  font-weight: 700;
+  text-underline-offset: 0.18em;
+}
+
+.z-layer-modal__body .quote-block {
+  margin: 0;
+  padding: 14px 18px;
+  border-left: 5px solid var(--ui-ink, #1e1714);
+  background: var(--ui-panel, #fbf1e4);
+  border-radius: 0 12px 12px 0;
+  font-size: 1.06rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.z-layer-modal__body .quote-block cite {
+  display: block;
+  margin-top: 8px;
+  font-family: var(--ui-font-mono);
+  font-size: 0.8rem;
+  font-style: normal;
+  color: var(--ui-muted, #57524e);
+}
+
+.z-layer__media {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.z-layer__image {
+  display: block;
+  max-width: 100%;
+  max-height: min(44dvh, 380px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border: 2.5px solid var(--ui-ink, #1e1714);
+  border-radius: 14px;
+  box-shadow: 4px 4px 0 rgba(var(--warm-black-rgb), 0.18);
+  background: var(--ui-panel, #fbf1e4);
+}
+
+.z-layer__caption {
+  margin: 0;
+  font-family: var(--ui-font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ui-muted, #57524e);
+  text-align: center;
+}
+
+.z-layer-modal__footer {
+  padding: 12px 18px;
+  border-top: 2px solid rgba(var(--warm-black-rgb), 0.15);
+  background: var(--ui-panel, #fbf1e4);
+  flex-shrink: 0;
+}
+
+.z-layer-modal__footer[hidden] {
+  display: none;
+}
+
+.z-layer-modal__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.z-layer-modal__tab {
+  appearance: none;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2px solid var(--ui-ink, #1e1714);
+  background: var(--ui-surface, #fffef7);
+  color: var(--ui-ink, #1e1714);
+  font-family: var(--ui-font-mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 rgba(var(--warm-black-rgb), 0.16);
+  transition: transform 110ms ease, box-shadow 110ms ease, background 120ms ease;
+}
+
+.z-layer-modal__tab:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 rgba(var(--warm-black-rgb), 0.22);
+}
+
+.z-layer-modal__tab.is-active {
+  background: var(--ui-ink, #1e1714);
+  color: var(--ui-surface, #fffef7);
+  box-shadow: none;
+}
+
+.z-layer-modal__tab:focus-visible {
+  outline: 2.5px solid var(--riso-blue, #0078BF);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .z-layer-modal {
+    padding: 10px;
+  }
+
+  .z-layer-modal__card {
+    width: calc(100vw - 20px);
+    border-radius: 18px;
+    box-shadow: 8px 8px 0 rgba(var(--warm-black-rgb), 0.24);
+  }
+
+  .z-layer-modal__header {
+    padding: 14px 16px;
+  }
+
+  .z-layer-modal__body {
+    padding: 16px;
+  }
+
+  .z-layer-modal__tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .z-layer-modal__tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .z-layer-modal__tab {
+    flex-shrink: 0;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+
+  .z-hotspot {
+    min-width: 36px;
+    height: 36px;
+    font-size: 0.82rem;
+  }
+}

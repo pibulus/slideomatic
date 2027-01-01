@@ -1,4 +1,9 @@
-[
+{
+  "meta": {
+    "name": "How to Get Got",
+    "autolinks": true
+  },
+  "slides": [
   {
     "type": "title",
     "eyebrow": "Branding Presentation",
@@ -1032,3 +1037,4 @@
     "notes": "Land the plane: they already had the instincts, now they have the words for them. Let the Graham quote breathe, then hold on the deck URL."
   }
 ]
+}

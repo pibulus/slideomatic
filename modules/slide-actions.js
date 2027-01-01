@@ -35,6 +35,7 @@ import {
   updateSlideIndexHighlight,
 } from './slide-index.js';
 import { cancelPendingEditDrawerWork } from './edit-drawer.js';
+import { closeZLayer } from './z-layers.js';
 import { slidesRoot } from './dom-refs.js';
 
 let showHudStatusHook = () => {};
@@ -48,6 +49,7 @@ let getCurrentThemeHook = () => null;
 let deriveDeckNameHook = () => 'Untitled Deck';
 let applyThemeHook = () => {};
 let setCurrentThemeHook = () => {};
+let applyDeckAutoLinksHook = async () => {};
 let onDeckRestoredHook = () => {};
 
 // 30-step in-memory Undo/Redo stack
@@ -143,6 +145,7 @@ export function registerSlideActionHooks(hooks = {}) {
   if (typeof hooks.deriveDeckName === 'function') deriveDeckNameHook = hooks.deriveDeckName;
   if (typeof hooks.applyTheme === 'function') applyThemeHook = hooks.applyTheme;
   if (typeof hooks.setCurrentTheme === 'function') setCurrentThemeHook = hooks.setCurrentTheme;
+  if (typeof hooks.applyDeckAutoLinks === 'function') applyDeckAutoLinksHook = hooks.applyDeckAutoLinks;
   if (typeof hooks.onDeckRestored === 'function') onDeckRestoredHook = hooks.onDeckRestored;
 }
 
@@ -491,12 +494,13 @@ export function loadDeckFile(file) {
   if (!file) return;
 
   const reader = new FileReader();
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     try {
       const parsed = JSON.parse(e.target.result);
       let newSlides = null;
       let theme = null;
       let importedName = null;
+      let deckAutoLinks = null;
 
       if (Array.isArray(parsed)) {
         newSlides = parsed;
@@ -504,6 +508,9 @@ export function loadDeckFile(file) {
         newSlides = Array.isArray(parsed.slides) ? parsed.slides : null;
         theme = parsed.theme;
         importedName = parsed.meta?.name || null;
+        deckAutoLinks = parsed.autolinks !== undefined
+          ? parsed.autolinks
+          : (parsed.meta?.autolinks ?? null);
       }
 
       if (!newSlides) {
@@ -513,6 +520,7 @@ export function loadDeckFile(file) {
       validateSlides(newSlides);
       cancelPendingEditDrawerWork();
       clearUndoHistory();
+      await applyDeckAutoLinksHook(deckAutoLinks);
 
       // Fork a fresh local deck ID so importing a JSON file never overwrites
       // the active saved deck or deletes its uploaded assets.
@@ -532,7 +540,10 @@ export function loadDeckFile(file) {
       }
 
       reloadDeck({ targetIndex: 0, targetFrame: 0 });
-      const persisted = persistSlides({ customName: importedName || undefined });
+      const persisted = persistSlides({
+        customName: importedName || undefined,
+        autolinks: deckAutoLinks,
+      });
 
       if (persisted) {
         showHudStatusHook(`Loaded ${newSlides.length} slides`, 'success');
@@ -562,6 +573,7 @@ export function handleDeckUpload(event) {
 
 export function reloadDeck(options = {}) {
   const { targetIndex = currentIndex, targetFrame = 0, focus = true } = options;
+  closeZLayer({ restoreFocus: false });
   slidesRoot.innerHTML = '';
   slideScrollPositions.clear();
   slideFramePositions.clear();
